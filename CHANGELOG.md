@@ -1,0 +1,334 @@
+# Changelog
+
+All notable changes to `bulletproof-runtime-security` are recorded here. The
+version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
+This project follows [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Development
+- Tests only, no shipped file changes (the version stays 2.0.7): a section heading, seven
+  test names (`test_m2_*`) and two module docstrings in `tests/test_audit_forwarder.py` and
+  `tests/test_retry_worker_nonblocking.py` named an internal review pass, a planning task
+  and a planning file outside this repository; they now name what is tested.
+
+## 2.0.7 — 2026-11-05 a non-finite number in a session scope is a 422
+
+### Fixed
+- **A non-finite number nested in `scope` was stored and made every session read 500.**
+  2.0.6 said every route answers 422 with strict JSON and nothing is recorded; that did not
+  hold for `scope`, the one free-form field (`dict[str, Any]`) in any request model.
+  `POST /api/security/sessions` with `{"x": NaN}`, `{"x": [1e400]}` or `{"x": {"y": -Infinity}}`
+  in `scope` answered 500, but the session was already stored with a bare `NaN` literal in
+  `scope_json` and a signed token. After that, `GET /api/security/sessions`,
+  `GET /api/security/dashboard` and `POST .../rotate` answered 500 for every caller, and
+  rotate re-issued the poisoned scope. A non-finite number anywhere in `scope`, at any
+  depth, is now a 422 (strict JSON) and nothing is stored or signed. As a second guard,
+  the scope is serialised with `allow_nan=False` before a token is signed or a row
+  written. A row an earlier version stored with such a literal is read with the literal
+  as text (`"NaN"`, `"Infinity"`), so listing, the dashboard and rotate answer normally.
+
+### Documentation
+- HOW-TO-USE.md: the 422 for a non-whole or non-finite number names the integer body fields
+  (`bytes_out`, `window_size`, `ttl_hours`); float fields answer 400 for a non-finite
+  number, as the Behavioral monitor section says. The scope rule is stated.
+- ADMINISTRATOR.md "Known limitations": a body nested about 990 levels deep answers 500
+  (`RecursionError` in FastAPI's JSON encoder).
+- Changelog headings and test docstrings that named internal fix rounds now name the change.
+- Tests: `tests/test_scope_non_finite.py`.
+
+## 2.0.6 — 2026-11-05 non-finite JSON numbers are a 422; booleans are not integers
+
+### Fixed
+- **A non-finite JSON number answered 500 instead of 422.** Python's JSON parser accepts
+  `NaN`, `Infinity` and `-Infinity` and reads `1e400` as infinity. Sent for an integer
+  body field (`bytes_out`, `window_size`, `ttl_hours`) or a text field, the value was
+  refused by validation, and FastAPI's default 422 handler echoed it back; `JSONResponse`
+  cannot render a non-finite float, so the answer was 500. The service now renders every
+  validation error itself (same `{"detail": [...]}` shape) with each non-finite input
+  written as text (`"nan"`, `"inf"`, `"-inf"`), so every route answers 422 with strict JSON.
+  Nothing is recorded. 2.0.5 said every integer parameter is bounded and answers 400, not
+  500; that did not hold for these values.
+- **JSON `true` / `false` is no longer an integer.** `bytes_out: true` was stored as a 1-byte
+  observation, `window_size: true` became a window of 1, and `ttl_hours: true` a one-hour
+  TTL. These fields now refuse a boolean with 422.
+
+### Documentation
+- HOW-TO-USE.md and ADMINISTRATOR.md state the 422 for a non-integer, boolean or non-finite
+  body value.
+- Tests: `tests/test_non_finite_json.py`, including a sweep that sets every field of every
+  request model to each non-finite number.
+
+## 2.0.5 — 2026-11-05 every integer parameter is bounded
+
+### Fixed
+- **Every integer query and body parameter is bounded; out of range is a 400.** An integer
+  of 2^63 or more in `bytes_out` (outbound) or `window_size` (TUE), a huge negative
+  `?limit=`, and `?hours=-100000000` on `/api/security/threats` each overflowed SQLite or the
+  date math and returned 500. `?limit=` is now 1-500 (quarantine, threats, guardian
+  actions) or 1-5000 (forensic agent replay), `?hours=` 1-720, `window_size` 1-1000000
+  (omitted = `TUE_WINDOW_SIZE`), and a value outside its range is a 400 naming the
+  parameter, with nothing recorded. `limit` above the maximum was a 422 and is now a 400.
+  (A non-finite JSON number in `bytes_out`, `window_size` or `ttl_hours` still answered 500
+  in 2.0.5; see 2.0.6.)
+- **`limit=-1` no longer returns every row.** It became SQLite `LIMIT -1` (no limit), so
+  the documented "max 500" was bypassed; it is now a 400 (as is `0`).
+- **A negative `bytes_out` is refused** instead of stored.
+- **`bytes_out` has a documented maximum, 1e15 (1 PB; `MAX_BYTES_OUT`),** like the sample
+  bound. One `2^63-1` observation raised the agent's 24-hour mean and deviation so far that a
+  later 1e12-byte spike was not flagged.
+
+### Documentation
+- HOW-TO-USE.md states the ranges above, that one in-bound behavioural sample can widen a
+  baseline so later anomalies score near zero, and how an operator resets that baseline
+  (delete its `baselines` row; the next sample starts a new warm-up). It also states that one
+  very large in-range outbound observation can hide smaller spikes for 24 hours.
+- Tests: `tests/test_numeric_bounds.py`.
+
+## 2.0.4 — 2026-11-04 huge behavioural samples no longer blind detection
+
+### Security
+- **A finite but huge behavioural sample no longer blinds detection.** 2.0.2 refused
+  non-finite samples, but the running variance squares the distance from the mean, so one
+  finite sample above about 1.3e154 (or `1e308` followed by `-1e308` for the mean)
+  overflowed the stored baseline to inf. Every later z-score for that agent and metric was
+  then 0, so no anomaly was raised again, and every later
+  `POST /api/security/behavioral/sample` returned 500 (the response carried `Infinity`).
+  A sample `value` must now lie within ±1e15 (`MAX_SAMPLE_MAGNITUDE` in
+  `app/components/behavioral_monitor.py`); a larger magnitude is a 400 and touches nothing.
+  Within that bound the mean and p95 stay within 1e15 and the variance within 4e30.
+- **A stored non-finite baseline no longer crashes later calls.** A baseline row already
+  poisoned by an earlier release (non-finite mean, stddev or p95, or one whose next update
+  would overflow) is logged as a warning and re-seeded from the next sample, which starts a
+  new warm-up. `evaluate_sample` reports such a row as `active: false` with
+  `baseline_invalid: true` instead of a z-score of 0, and
+  `GET /api/security/behavioral/baselines` lists it with `invalid: true` and `null`
+  statistics instead of returning 500.
+- Tests: `tests/test_huge_samples.py`.
+
+### Fixed
+- **SOC 2 period offsets with minutes 60-99 are refused.** `datetime.fromisoformat` read
+  `+05:60` as `+06:00` and `+05:99` as `+06:39`; the offset minutes must now be `00`-`59`,
+  and anything else is a 400. Tests: `tests/test_soc2_period.py`.
+
+### Docs
+- HOW-TO-USE.md: the ±1e15 sample bound, the invalid-baseline behaviour, and the offset
+  minute range.
+
+## 2.0.3 — 2026-11-04 memory check without agent_id
+
+### Fixed
+- **Memory check without `agent_id`.** `agent_id` is optional on
+  `POST /api/security/memory/check`, but `guardian_actions.agent_id` is `NOT NULL`. Every
+  non-commit decision (`quarantine`, `reject`) escalates to the guardian, so a request
+  without an agent id failed that insert and returned HTTP 500, and the escalation was never
+  recorded. The guardian action is now recorded under the agent id `unknown` and the
+  request returns its normal decision; a request with an agent id records that id, and a
+  commit without one is still a 200. The other inserts into tables with a `NOT NULL`
+  `agent_id` (baselines, sessions, outbound observations, other guardian calls) take it
+  from a required request field or a stored session (the prompt-injection check already
+  fell back to `unknown`), so they had no such path. Tests:
+  `tests/test_memory_check_agent_id.py`.
+
+### Docs
+- HOW-TO-USE.md: a memory check without `agent_id` is recorded as `unknown`.
+
+## 2.0.2 — 2026-11-04 non-finite thresholds are refused
+
+### Security
+- **Non-finite thresholds are refused.** `float()` accepts `nan`, `inf`, `-inf` and
+  overflows `1e999` to inf, so `CSS_ISOLATION_THRESHOLD=nan` or `DATA_EXFIL_VOLUME_SIGMA=nan`
+  loaded and silently switched isolation and spike detection off (every comparison with
+  nan is false; nothing exceeds inf). Every decimal setting now stops the service at
+  startup with `ValueError: <NAME>=... is not a finite number`.
+- `POST /api/security/behavioral/threshold` with JSON `NaN` returned HTTP 500 and
+  `Infinity` was stored, disabling detection for that class and metric. Both are now a 400
+  and nothing is stored; `upsert_threshold()` refuses them too. The same JSON values in
+  `value` (behavioral sample), `score` (CSS, TUE) and `centroid_distance` (memory check)
+  returned 500 and are now a 400.
+
+### Fixed
+- **SOC 2 report period.** A date-only `period_end` with a trailing space, tab or newline
+  (and several other spellings: an offset such as `+05:30`, a space instead of `T`, no
+  offset) was compared as text against the stored UTC timestamps and silently left events
+  out of the report with HTTP 200. Both bounds are now parsed strictly (`YYYY-MM-DD`, or
+  a date and time with `Z` or a `±HH:MM` offset), converted to UTC in the stored form, and
+  checked to be in order. Anything else, or a start after the end, is a 400 and no report
+  is written. Tests: `tests/test_soc2_period.py`.
+- Tests now catch two partial reverts of 2.0.1 fixes: the guardian recording an
+  unrecognised autonomy level instead of `advisory`, and a refused `block_session` revoke
+  reported as executed.
+
+### Docs
+- ADMINISTRATOR.md: CI runs on pushes to `main` and pull requests against `main` (not on
+  every push); the finite-number rule for decimal settings and thresholds.
+- HOW-TO-USE.md: the accepted period forms and the 400 cases; finite numeric inputs.
+
+## 2.0.1 — 2026-11-04 release fixes
+
+### Security
+- **`GUARDIAN_AUTONOMY` no longer fails open.** Any value other than exactly `advisory`,
+  `semi_autonomous` or `fully_autonomous` (for example `Advisory`, `FULLY_AUTONOMOUS`,
+  `fully-autonomous`, `yes`, or empty) used to fall into the fully-autonomous branch and
+  enable automatic suspend/revoke. The service now refuses to start with
+  `ValueError: GUARDIAN_AUTONOMY=... is not valid; allowed values ...`, and the guardian's
+  branches are explicit: an unrecognised level passed to `evaluate()` is treated as
+  advisory.
+
+### Fixed
+- Guardian records no longer claim what did not happen: `operator_notified` is 0 (no
+  notification mechanism exists), and a suspend/isolate/block with no session (the
+  coordination and TUE routes) or a refused state change is recorded as
+  `not_executed:<action>` with `executed: false` instead of as executed.
+- Time windows compared ISO-8601 timestamps with SQLite `datetime('now')` strings, so on
+  the same UTC day every row looked newer than any cutoff: a known outbound host stayed
+  "new" (a critical exfiltration event, and a suspend under `fully_autonomous`) all day,
+  `GET /api/security/threats?hours=` returned the whole day, and the 24-hour volume
+  baseline reached back up to 48 hours. Cutoffs are now computed in the stored format.
+- `POST /api/security/scope/check` with an unknown `required_data_class` returned HTTP 500
+  (ValueError); it is now 422, and a session whose stored class is unknown is denied.
+- `ttl_hours` is bounded to 1-720 on provision and rotate (HTTP 422 otherwise): a negative
+  value minted an already-expired token and a huge one returned HTTP 500.
+- A date-only SOC 2 `period_end` (`2026-11-30`) excluded every event of that day; it now
+  covers the whole UTC day.
+- CI runs `pytest` as a blocking step (it used to turn failures into a warning) and no
+  longer hides a failed `pip install`.
+- `.env.example` named the audit database `./data/audit.db`; it is now
+  `./data/audit_bus.sqlite`, the code default. `.gitignore` ignores `data/` and `*.db`.
+
+### Removed (dead configuration)
+These were read into `Config` and never used. Remove them from your `.env`; they have no
+effect, and none is read any more: `QDRANT_URL`, `QDRANT_API_KEY`, `HOST`, `PORT` (bind
+with uvicorn's `--host` / `--port`), `CREDENTIAL_REVOKE_WINDOW_SEC`,
+`GUARDIAN_NOTIFY_WITHIN_SEC`, `MEMORY_QUARANTINE_COLLECTION`,
+`MEMORY_REJECTED_COLLECTION`. `tests/test_config_documented.py` now also fails when a
+setting in `app/config.py` is not used anywhere else in `app/`.
+
+### Documentation
+- README, OVERVIEW, HOW-TO-USE, ADMINISTRATOR and the media briefing now describe what
+  exists. A "Not implemented" list in the README names what earlier docs promised: Qdrant
+  integration, WebSocket push (the socket sends nothing; the dashboard polls every 30 s),
+  operator notification, a revocation grace window, a tool-abuse route, agent-token
+  verification and one-time tokens, and a tamper-evident audit mirror.
+  `DASHBOARD_REFRESH_SEC` is documented as reported in the dashboard JSON only; throttle
+  as a record for an upstream gateway; the coordination isolate as recorded, not enforced;
+  the storage defaults as `./data/...` outside the container. The mp4 and slide deck were
+  not regenerated; the briefing says so.
+- ADMINISTRATOR no longer says no tests ship, nor that the sample `.env` overrides
+  thresholds or sets a 300 s notification target.
+
+### Upgrade / migration
+1. Check `GUARDIAN_AUTONOMY` in your environment is exactly one of the three values, or
+   unset. Otherwise 2.0.1 will not start.
+2. Remove the dead variables listed above from your `.env` (optional; they are ignored).
+3. Callers that sent `ttl_hours` of 0 (which meant "default") must omit it instead.
+
+## 2.0.0 — 2026-10-29 dogfood port
+
+Major version: WebSocket authentication by `?token=` query string is removed (see Security),
+which breaks 1.x clients that used it. Those clients must send the token in a header or as the
+`bearer` WebSocket subprotocol instead (see Upgrade / migration, step 4).
+
+### Added
+- **Optional HTTP audit forwarder** (`app/audit_forwarder.py`, REQ-OBS-006). The local
+  `forensic_events` table is an outbox; a background worker posts pending events,
+  HMAC-signed, to an external audit-ingest receiver (for example the Bulletproof
+  governance plugin's receiver on port 8127). Includes non-finite-number
+  normalisation, bounded `Retry-After` handling, request-body size capping, poison-event
+  quarantine with a sibling-acknowledgement rule and a per-cycle cap.
+  **Off by default** — see [docs/audit-forwarder.md](docs/audit-forwarder.md).
+- `GET /health` now reports `version` and an `audit_forwarder` status block
+  (in-memory, no database access on the health path).
+- Test suites: control-API authentication on every route (`tests/test_auth.py`),
+  forwarder contract tests against a stub receiver, forwarder default-off tests, and
+  non-blocking retry-worker tests. `requirements-dev.txt` pins `pytest==9.0.3`
+  (CVE-2025-71176).
+- `CHANGELOG.md` and a single version source (`app/__init__.py`).
+
+### Changed
+- The audit retry worker runs its SQLite and HTTP work in a worker thread
+  (`asyncio.to_thread`), so `/health` and the API never wait on it. Interval is
+  `AUDIT_FORWARD_INTERVAL_SEC` (default 10 s, was a fixed 30 s) with exponential
+  backoff to 300 s on failure; shutdown now waits for the background workers.
+- Identity events `identity.state.transition_denied` and `identity.rotation.denied`
+  map to `security.escalation_blocked` when forwarded.
+- Dependencies: `PyJWT` 2.13.0 → 2.15.0 (GHSA-ffc3-869f-jxw9 and related advisories);
+  `anyio>=4.14.2` floor (GHSA-82r6-8w77-94w6 / PYSEC-2026-4025); `cryptography`
+  48.0.1 → 50.0.0 (CVE-2026-69247, PKCS#7 EnvelopedData Bleichenbacher oracle, and
+  CVE-2026-69249, exponential X.509 path building; both HIGH). The service itself does
+  not use PKCS#7 or X.509 path building, but the package ships in the image.
+  `tests/test_dependency_floors.py` enforces these floors.
+- SBOM regenerated for 2.0.0 (`docs/SBOM.md`, CycloneDX: 40 components, all with
+  publisher SHA-256 digests; `scripts/sbom_add_hashes.py` adds them). The README and
+  administrator guide no longer present the 1.0.0 scan's zero-critical/high result as
+  current: they date it and point to the accepted-risk list for the 2.0.0 image.
+- Container image: the Dockerfile applies Debian security updates and upgrades
+  `pip`/`setuptools`/`wheel` at build time, then uninstalls `pip` after installing the
+  requirements (pip vendors `urllib3`, `msgpack` and `pkg_resources` versions with
+  HIGH advisories, and is not needed at runtime). New
+  [docs/SECURITY-ACCEPTED-RISK.md](docs/SECURITY-ACCEPTED-RISK.md) lists the remaining
+  HIGH findings: Debian base-OS packages with no fix published (44 HIGH, 0 CRITICAL on
+  2026-10-29). No fixable or Python-package HIGH/CRITICAL remains in the image.
+- CI installs test dependencies from `requirements-dev.txt`.
+
+### Removed
+- `FORENSIC_RETENTION_DAYS` and the README's "configurable retention" claim. The
+  variable was read into `Config` but nothing ever pruned `forensic_events`, so the
+  setting had no effect. Setting it now is simply ignored. The administrator guide
+  lists the lack of automatic retention under Known limitations, with a manual
+  `DELETE` you can schedule yourself. `tests/test_config_documented.py` fails if the
+  docs or `.env.example` advertise a variable the code never reads, or advertise
+  retention while nothing prunes.
+
+### Fixed
+- The dashboard at `/` raised `TypeError: unhashable type: 'dict'` under Starlette 1.x
+  (the legacy `TemplateResponse(name, {"request": ...})` call form was removed); it now
+  uses the `(request, name, context)` form and renders again.
+- A token header with non-ASCII characters (for example `X-Security-Token: café`)
+  returned HTTP 500 and logged an "Exception in ASGI application" traceback, because
+  `hmac.compare_digest` rejects non-ASCII `str`. The token is now compared as bytes:
+  such requests get 401 (WebSocket: close code 1008) and nothing is logged as an error.
+
+### Security
+- Every route except `/health` requires `RUNTIME_SECURITY_ADMIN_TOKEN`
+  (`Authorization: Bearer …` or `X-Security-Token`); unset token = HTTP 503 for every
+  protected route (fail closed). This shipped in 1.0.x but was missing from the docs.
+- FastAPI's documentation routes (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`,
+  `/redoc`) need the token too; `tests/test_auth.py` now enumerates them with every
+  other route, and covers WebSocket wrong-token (1008) and server-token-unset (1011)
+  cases. WebSocket tests have a hard 3 s handshake timeout, so a broken socket auth
+  check fails the suite instead of hanging it.
+- **WebSocket `?token=` removed.** The admin token in a query string was written to the
+  uvicorn log in cleartext (`"WebSocket /api/security/ws?token=..." [accepted]`). The
+  socket now takes the token from `X-Security-Token`, `Authorization: Bearer`, or the
+  subprotocol pair `Sec-WebSocket-Protocol: bearer, <token>` (browsers:
+  `new WebSocket(url, ["bearer", token])`; the server answers `bearer`). A filter on
+  uvicorn's `uvicorn.access` and `uvicorn.error` loggers (`app/log_redaction.py`)
+  also redacts credential-like query parameters, so a legacy client that still sends
+  `?token=` is refused (1008) without its token reaching the log.
+  `tests/test_ws_token_not_logged.py` runs a real uvicorn server and checks the
+  captured log lines. The bundled dashboard never used `?token=`.
+- The container runs as non-root `appuser` (uid 10001).
+
+### Upgrade / migration
+1. **Set `RUNTIME_SECURITY_ADMIN_TOKEN`** and give it to every client of the API,
+   including any reverse proxy that serves the dashboard (it must add
+   `X-Security-Token`). Without it, every route but `/health` returns 503.
+2. **Volume ownership (Docker).** If your `/security` volume was written by an image
+   that ran as root, its files are owned by root and the non-root image cannot open
+   the SQLite databases. Before starting 2.0.0, on the host:
+   `sudo chown -R 10001:10001 <host dir mounted at /security>`.
+3. **Audit forwarding is now opt-in.** Earlier internal builds defaulted
+   `GOVERNANCE_AUDIT_INGEST_URL` to `http://host.docker.internal:8127/v1/audit/events`.
+   The default is now empty (forwarding off). To keep forwarding, set both
+   `GOVERNANCE_AUDIT_INGEST_URL` and `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET`.
+4. **WebSocket clients that sent `?token=`** must send the token in the
+   `X-Security-Token` or `Authorization: Bearer` header, or as the subprotocol pair
+   `["bearer", <token>]`. A reverse proxy that adds `X-Security-Token` (as for the
+   dashboard) covers the WebSocket upgrade as well.
+5. No database schema change: existing `forensic_events` rows with `delivered = 0` are
+   picked up by the forwarder once it is enabled.
+
+## 1.0.0 — 2026-07-24
+
+Initial public release.
