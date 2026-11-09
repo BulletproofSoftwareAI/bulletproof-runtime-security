@@ -207,6 +207,11 @@ def evaluate_sample(
     }
 
 
+# Prior observations (same agent, last 24 h) needed before a volume z-score is
+# computed. It was 5 counting the new sample, so the first scored call is unchanged.
+MIN_VOLUME_BASELINE = 4
+
+
 def detect_volume_spike(
     session_id: str,
     agent_id: str,
@@ -228,6 +233,16 @@ def detect_volume_spike(
     day_ago = (now - timedelta(days=1)).isoformat()
     hour_ago = (now - timedelta(hours=1)).isoformat()
     with transaction() as conn:
+        # The baseline is read BEFORE this observation is stored. With the sample
+        # inside its own baseline, one outlier among n rows can score at most
+        # sqrt(n-1) sigma whatever its size, so nothing fired below 11 rows.
+        rows = conn.execute(
+            """
+            SELECT bytes_out FROM outbound_observations
+            WHERE agent_id = ? AND timestamp >= ?
+            """,
+            (agent_id, day_ago),
+        ).fetchall()
         conn.execute(
             """
             INSERT INTO outbound_observations
@@ -243,13 +258,6 @@ def detect_volume_spike(
                 now.isoformat(),
             ),
         )
-        rows = conn.execute(
-            """
-            SELECT bytes_out FROM outbound_observations
-            WHERE agent_id = ? AND timestamp >= ?
-            """,
-            (agent_id, day_ago),
-        ).fetchall()
         host_seen = conn.execute(
             """
             SELECT 1 FROM outbound_observations
@@ -279,10 +287,12 @@ def detect_volume_spike(
             },
         )
 
-    if len(rows) >= 5:
+    if len(rows) >= MIN_VOLUME_BASELINE:
         values = np.array([r["bytes_out"] for r in rows], dtype=float)
         mean_v = float(values.mean())
-        stddev_v = float(values.std()) if values.std() > 1e-9 else 1.0
+        # A flat baseline has no deviation to measure against. Use a tenth of the
+        # mean (at least one byte) so a real jump is flagged and jitter is not.
+        stddev_v = float(values.std()) if values.std() > 1e-9 else max(1.0, 0.1 * abs(mean_v))
         z = (bytes_out - mean_v) / stddev_v
         if z > Config.DATA_EXFIL_VOLUME_SIGMA:
             findings.append(f"volume_spike_{z:.1f}sigma")

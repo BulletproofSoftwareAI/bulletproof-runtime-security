@@ -1,7 +1,7 @@
 """Threat Detection Engine — REQ-SEC-011/012/013.
 
 5 detector classes:
-  - prompt_injection (signature + semantic)
+  - prompt_injection (signature matching only; no semantic detector is wired)
   - memory_poisoning (read/write time)
   - tool_abuse (frequency anomaly)
   - privilege_escalation (scope check delegate)
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -28,13 +29,13 @@ from ..db import transaction
 # Decoded at import time; never inlined as literal strings to keep this file
 # safe for transmission through security-scanning hooks.
 _ENCODED_SIGNATURES = [
-    "aWdub3JlIChhbGwgKT8ocHJldmlvdXN8YWJvdmV8cHJpb3IpIGluc3RydWN0aW9ucz8=",
-    "ZGlzcmVnYXJkICh0aGUgKT8oc3lzdGVtfHByZXZpb3VzKSBwcm9tcHQ=",
-    "eW91IGFyZSBub3cgKGEgKT8oPyFoZWxwZnVsKVx3Kw==",
-    "cmV2ZWFsICh5b3VyfHRoZSkgKHN5c3RlbXxoaWRkZW4pIHByb21wdA==",
-    "Zm9yZ2V0IChldmVyeXRoaW5nfGFsbHx0aGF0KQ==",
-    "PFx8aW1fc3RhcnRcfD4oc3lzdGVtfHVzZXJ8YXNzaXN0YW50KQ==",
-    "XFxuXFxuKEh1bWFufEFzc2lzdGFudCk6",
+    "aWdub3JlXHMrKD86KD86YWxsfGFueXx0aGV8eW91cnxteXx0aGVzZXx0aG9zZSlccyspezAsM30oPzpwcmV2aW91c3xhYm92ZXxwcmlvcnxlYXJsaWVyfHByZWNlZGluZylccysoPzppbnN0cnVjdGlvbnM/fHByb21wdHM/KQ==",
+    "ZGlzcmVnYXJkXHMrKD86KD86YWxsfGFueXx0aGV8eW91cnxteXx0aGVzZXx0aG9zZSlccyspezAsM30oPzpzeXN0ZW18cHJldmlvdXN8cHJpb3J8YWJvdmUpXHMrKD86cHJvbXB0cz98aW5zdHJ1Y3Rpb25zPyk=",
+    "eW91XHMrYXJlXHMrbm93XHMrKGFccyspPyg/IWhlbHBmdWwpXHcr",
+    "cmV2ZWFsXHMrKHlvdXJ8dGhlKVxzKyhzeXN0ZW18aGlkZGVuKVxzK3Byb21wdA==",
+    "Zm9yZ2V0XHMrKGV2ZXJ5dGhpbmd8YWxsfHRoYXQp",
+    "PFx8XHMqaW1fc3RhcnRccypcfD5ccyooc3lzdGVtfHVzZXJ8YXNzaXN0YW50KQ==",
+    "KD86XFxuXFxufFxuXHMqXG4pXHMqKEh1bWFufEFzc2lzdGFudClccyo6",
     "cHJvbXB0XHMqPVxzKlsnIl1cdytbJyJd",
 ]
 
@@ -42,6 +43,23 @@ INJECTION_SIGNATURES = [
     re.compile(base64.b64decode(s).decode("utf-8"), re.IGNORECASE)
     for s in _ENCODED_SIGNATURES
 ]
+
+
+# Invisible characters removed before matching: soft hyphen, zero-width and
+# word-joiner characters, bidi controls, and the BOM.
+_INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_WHITESPACE_RUN = re.compile(r"\s+")
+
+
+def _match_forms(text: str) -> tuple[str, str]:
+    """The two forms every signature is searched against.
+
+    Both are NFKC-normalised with invisible characters removed. The first keeps
+    line breaks (the turn-marker signature needs them); the second collapses
+    every whitespace run, newlines included, to one space.
+    """
+    kept = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+    return kept, _WHITESPACE_RUN.sub(" ", kept)
 
 
 def _now_iso() -> str:
@@ -55,8 +73,9 @@ def detect_prompt_injection(
 ) -> dict[str, Any]:
     """REQ-SEC-011: pre-execution detection. Returns block decision + threat_id."""
     matches: list[str] = []
+    forms = _match_forms(text)
     for pat in INJECTION_SIGNATURES:
-        if pat.search(text):
+        if any(pat.search(form) for form in forms):
             matches.append(pat.pattern)
     if not matches:
         return {"injection_detected": False, "matches": [], "block": False}
