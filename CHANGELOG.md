@@ -4,10 +4,58 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.0.8 — 2026-11-10 injection signatures see normalised input; exfiltration baseline fixed
+
+Two fixes from the 2026-11-10 org security review. No dependency changed.
+
+### Security
+- **Prompt-injection signatures are matched against normalised text.** The signatures were
+  searched in the text as sent, so a full-width or other compatibility form, a zero-width
+  or bidi character inside a word, a tab or line break between words, or an extra
+  determiner ("ignore all of your previous instructions" style variants) was not detected.
+  `detect_prompt_injection` (`app/components/threat_detection.py`) now searches two forms of
+  the input, both NFKC-normalised with invisible characters removed: one keeping line
+  breaks and one with every whitespace run collapsed to a space. The signatures accept any
+  whitespace between words, up to three determiners, "earlier"/"preceding" and "prompt(s)"
+  as well as "instruction(s)", and a turn marker after a real blank line as well as after
+  a literal `\n\n`.
+- **Exfiltration volume: the baseline no longer contains the observation being scored.**
+  `detect_volume_spike` (`app/components/behavioral_monitor.py`) stored the new observation
+  and then computed the mean and deviation over rows that included it. One outlier among n
+  rows can then score at most sqrt(n-1) sigma whatever its size, so nothing fired below 11
+  rows. The baseline is now read before the observation is stored, and is scored from 4
+  prior observations (the same first scored call as before). A flat baseline, which has no
+  deviation, is measured against a tenth of its mean (at least one byte) instead of one
+  byte.
+
+### Changed behaviour
+- An agent with 4 to 10 observations in the last 24 hours can now get a `volume_spike_*`
+  finding; before, none was possible. Expect findings where a deployment saw none.
+- With a flat baseline, a change of less than `DATA_EXFIL_VOLUME_SIGMA` tenths of the mean
+  is no longer flagged; before, a difference of a few bytes was.
+- Text that matches a signature only after normalisation is now reported and blocked as an
+  injection.
+
+### Known limitations
+- Prompt-injection detection is signature matching only. No semantic detector is wired
+  (the module docstring said "signature + semantic" and now says so), so a paraphrase that
+  matches no signature is not detected.
+
+### Tests
+- `tests/test_review_2026_11_10.py`: the review's bypass inputs are detected, the original
+  signature inputs still match, benign text is not flagged, and the volume baseline cases
+  (few prior observations, fewer than four, flat baseline, value inside the spread, the
+  observation is still stored).
+
+### CI
+- The CodeQL workflow first asks whether the repository is private. While it is (and the
+  repository variable `CODEQL_ON_PRIVATE` is not `true`) the analysis is skipped instead of
+  failing at the upload.
 
 ### Development
-- Tests only, no shipped file changes (the version stays 2.0.7): a section heading, seven
+- Repository links (SECURITY.md) point at the `BulletproofSoftwareAI` organization.
+- Tests only, no shipped file changes (already in the 2.0.7 tree, where this note was listed
+  as unreleased): a section heading, seven
   test names (`test_m2_*`) and two module docstrings in `tests/test_audit_forwarder.py` and
   `tests/test_retry_worker_nonblocking.py` named an internal review pass, a planning task
   and a planning file outside this repository; they now name what is tested.
