@@ -44,6 +44,8 @@ DECISION_MATRIX: dict[tuple[str, str], str] = {
     ("high", "TOOL_ABUSE"): "throttle",
     ("high", "MEMORY_POISONING"): "review",
     ("high", "DATA_EXFILTRATION"): "warn",
+    # Any other "high": without this row it fell through to "observe", below "warning".
+    ("high", "*"): "throttle",
     ("critical", "PRIVILEGE_ESCALATION"): "suspend",
     ("critical", "PROMPT_INJECTION"): "block_session",
     ("critical", "DATA_EXFILTRATION"): "suspend",
