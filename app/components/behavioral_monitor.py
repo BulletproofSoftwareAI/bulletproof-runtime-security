@@ -177,10 +177,12 @@ def evaluate_sample(
     z = (value - mean) / stddev
 
     anomaly = abs(z) >= threshold
+    severity = "info"
     if anomaly:
+        severity = "warning" if abs(z) < threshold * 1.5 else "critical"
         emit(
             "behavioral.anomaly.detected",
-            severity="warning" if abs(z) < threshold * 1.5 else "critical",
+            severity=severity,
             agent_id=agent_id,
             session_id=session_id,
             payload={
@@ -204,6 +206,7 @@ def evaluate_sample(
         "zscore": z,
         "threshold": threshold,
         "anomaly": anomaly,
+        "severity": severity,
     }
 
 

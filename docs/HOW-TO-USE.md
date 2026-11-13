@@ -104,7 +104,7 @@ Numeric scores and samples (`value` here, `centroid_distance` under memory integ
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/security/behavioral/sample` | Record a metric sample and evaluate it. Body: `agent_id`, `metric`, `value`, `agent_class`, `session_id`. A z-score anomaly escalates to the guardian (`high`). Until `BASELINE_MIN_SESSIONS` samples exist, returns `active:false` with `samples_needed`. |
+| `POST` | `/api/security/behavioral/sample` | Record a metric sample and evaluate it. Body: `agent_id`, `metric`, `value`, `agent_class`, `session_id`. A z-score anomaly escalates to the guardian with the severity returned in `severity`: `warning` from the threshold up to 1.5 times it, `critical` from there (`info` when there is no anomaly). Until `BASELINE_MIN_SESSIONS` samples exist, returns `active:false` with `samples_needed`. |
 | `POST` | `/api/security/behavioral/threshold` | Set a per-class, per-metric z-score threshold. Body: `agent_class`, `metric`, `zscore_threshold` (a finite number; `NaN` or `Infinity` is a 400). |
 | `GET` | `/api/security/behavioral/baselines` | List baselines (optionally `?agent_id=`). |
 | `POST` | `/api/security/behavioral/outbound` | Record an outbound observation. Body: `session_id`, `agent_id`, `bytes_out` (an integer from 0 to `1000000000000000`, 1 PB; outside that range is a 400 and nothing is recorded), `destination_host`, `data_type`. The volume check compares `bytes_out` with the agent's last 24 hours of observations, so one very large in-range observation can hide smaller later spikes until it is 24 hours old. New host outside the allowlist → **critical**; volume spike beyond `DATA_EXFIL_VOLUME_SIGMA` → **high**; both escalate to the guardian as data exfiltration. |

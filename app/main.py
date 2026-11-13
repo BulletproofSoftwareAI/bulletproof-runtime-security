@@ -423,7 +423,7 @@ async def behavioral_sample(req: BehavioralSampleRequest):
         req.agent_id, req.metric, req.value, req.agent_class, req.session_id
     )
     if eval_.get("anomaly"):
-        guardian_agent.evaluate(req.agent_id, req.session_id, "BEHAVIORAL_ANOMALY", "high")
+        guardian_agent.evaluate(req.agent_id, req.session_id, "BEHAVIORAL_ANOMALY", eval_["severity"])
     return eval_
 
 
