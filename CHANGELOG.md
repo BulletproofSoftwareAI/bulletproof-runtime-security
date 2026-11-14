@@ -4,6 +4,64 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.0.9 — 2026-11-14 guardian acts on behavioural anomalies; "high" is never weaker than "warning"
+
+One fix from the 2026-11-13 triage of the 2026-11-10 org security review (row 16, re-rated
+Medium). **It changes what the guardian does**: under `fully_autonomous` a severe
+behavioural anomaly now suspends the session. Read **Changed behaviour** before upgrading
+a deployment that does not run in the default `advisory` mode. No dependency changed.
+
+### Changed behaviour
+Guardian decisions that differ from 2.0.8. "Action" is what is written to
+`guardian_actions.action`.
+
+| Signal | 2.0.8 (advisory / semi / fully) | `advisory` | `semi_autonomous` | `fully_autonomous` |
+|---|---|---|---|---|
+| Behavioural anomaly, threshold <= \|z\| < 1.5 x threshold (now sent as `warning`, was `high`) | `logged` / `observe` / `observe` | `logged` | `warn` | `warn` |
+| Behavioural anomaly, \|z\| >= 1.5 x threshold (now sent as `critical`, was `high`) | `logged` / `observe` / `observe` | `logged` | `recommend:suspend` | `suspend`: **the session moves to `SUSPEND`** (`not_executed:suspend` when the request has no `session_id`) |
+| Any `high` signal whose threat type has no row; today that is a single-signature prompt injection from `POST /api/security/threats/check` | `logged` / `observe` / `observe` | `logged` | `throttle` | `throttle` |
+
+- **Under `fully_autonomous`, a client that can post samples for an agent can now get that
+  agent's session suspended** by sending a sample 1.5 x the z-score threshold from the
+  baseline. The default mode is `advisory`, where nothing but the recorded severity changes.
+- `throttle` is a record for an upstream gateway to enforce (unchanged); a gateway that acts
+  on `guardian.action.taken` with `action_executed: throttle` will now see it for
+  single-signature prompt injections.
+- The `reason` column and the `guardian.action.taken` severity for behavioural anomalies now
+  read `warning` or `critical` instead of `high`.
+- The response of `POST /api/security/behavioral/sample` gains a `severity` field (`info`,
+  `warning` or `critical`) once the baseline is active. Additive.
+- Unchanged: `high TOOL_ABUSE -> throttle`, `high MEMORY_POISONING -> review`,
+  `high DATA_EXFILTRATION -> warn`, every `info`, `warning` and `critical` row.
+
+### Security
+- **Triage row 16: severity `high` with no row of its own was weaker than `warning`** (#4).
+  It fell through to `observe`, below the `warn` given to `warning`, and
+  `POST /api/security/behavioral/sample` always escalated with the literal `high` /
+  `BEHAVIORAL_ANOMALY`, so no behavioural anomaly was ever more than observed in any
+  autonomy mode. `DECISION_MATRIX` (`app/components/guardian_agent.py`) gains
+  `("high", "*") -> "throttle"`; `evaluate_sample` (`app/components/behavioral_monitor.py`)
+  returns the severity it already computed for the audit event, and the route
+  (`app/main.py`) passes it to the guardian.
+
+### Known limitations
+- `high MEMORY_POISONING -> review` is left as it is. Under `semi_autonomous` it is recorded
+  as `recommend:review`, not executed, while a `warning` is executed as `warn`. Whether
+  `review` ranks above `warn` is a product decision, not part of row 16.
+
+### Tests
+- `tests/test_guardian_high_severity.py` (#4): 33 cases, one per autonomy mode for each
+  behaviour above.
+
+### CI
+- The `ci` job and the CodeQL `gate` job run on the organization's self-hosted runner when
+  the repository variable `BP_RUNNER_LINUX` is set, and on `ubuntu-latest` when it is not
+  (#3). Deleting the variable returns CI to GitHub-hosted runners. The CodeQL `analyze` job
+  stays GitHub-hosted. The GitHub-hosted fallback was not exercised.
+
+### Docs
+- `docs/HOW-TO-USE.md` describes the severity a behavioural anomaly escalates with (#4).
+
 ## 2.0.8 — 2026-11-10 injection signatures see normalised input; exfiltration baseline fixed
 
 Two fixes from the 2026-11-10 org security review. No dependency changed.
