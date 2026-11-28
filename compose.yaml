@@ -1,0 +1,37 @@
+# Standalone stack for bulletproof-runtime-security: the service alone, SQLite on a named volume.
+#
+#   cp .env.example .env        # then set RUNTIME_SECURITY_JWT_SECRET and RUNTIME_SECURITY_ADMIN_TOKEN (README)
+#   docker compose up -d --build --wait
+#   curl -s http://127.0.0.1:8093/health
+#
+# Settings come from .env. The two SQLite databases live on the "security-data" volume at
+# /security: the paths are set here and win over SQLITE_PATH / AUDIT_DB_PATH in .env, which
+# are for a host run. `docker compose down -v` deletes the volume, and with it the audit trail.
+#
+# Host port: RUNTIME_SECURITY_PORT (default 8093). The suite port table:
+# https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/PORTS.md
+
+services:
+  runtime-security:
+    build: .
+    env_file: .env
+    environment:
+      SQLITE_PATH: /security/runtime_security.sqlite
+      AUDIT_DB_PATH: /security/audit_bus.sqlite
+    volumes:
+      - security-data:/security
+    # Lets GOVERNANCE_AUDIT_INGEST_URL=http://host.docker.internal:8127/... reach a receiver on
+    # the host on Linux too (Docker Desktop defines the name already).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${RUNTIME_SECURITY_PORT:-8093}:8093"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8093/health', timeout=4).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+volumes:
+  security-data:
