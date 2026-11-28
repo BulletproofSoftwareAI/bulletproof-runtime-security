@@ -38,8 +38,15 @@ NOT_ENV = {
 _ENV_NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
 
 
+COMPOSE_FILE = ROOT / "compose.yaml"
+
+
 def _read_by_code() -> set[str]:
-    return set(re.findall(r"environ(?:\.get)?\(\s*[\"'](" + _ENV_NAME + r")[\"']", APP_SOURCE))
+    # The app's os.environ reads, plus the variables compose.yaml interpolates (${NAME...}),
+    # such as the host port: docker compose reads those, the app never sees them.
+    names = set(re.findall(r"environ(?:\.get)?\(\s*[\"'](" + _ENV_NAME + r")[\"']", APP_SOURCE))
+    names |= set(re.findall(r"\$\{(" + _ENV_NAME + r")", COMPOSE_FILE.read_text(encoding="utf-8")))
+    return names
 
 
 def _example_names() -> set[str]:

@@ -33,7 +33,44 @@ curl -s -H "Authorization: Bearer $RUNTIME_SECURITY_ADMIN_TOKEN" \
      http://127.0.0.1:8093/api/security/dashboard                     # everything else needs the token
 ```
 
-Or via Docker (`Dockerfile` included; runs as non-root uid 10001). A dashboard is served at `/`.
+A dashboard is served at `/`.
+
+### With Docker Compose
+
+```bash
+cp .env.example .env
+sed -i.bak -e "s/^RUNTIME_SECURITY_JWT_SECRET=.*/RUNTIME_SECURITY_JWT_SECRET=$(openssl rand -hex 32)/" \
+           -e "s/^RUNTIME_SECURITY_ADMIN_TOKEN=.*/RUNTIME_SECURITY_ADMIN_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
+docker compose up -d --build --wait
+curl -s http://127.0.0.1:8093/health
+TOKEN=$(sed -n 's/^RUNTIME_SECURITY_ADMIN_TOKEN=//p' .env)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8093/api/security/dashboard
+```
+
+[`compose.yaml`](compose.yaml) builds the image (non-root uid 10001), reads `.env`, keeps both
+SQLite databases on the named volume `security-data` (mounted at `/security`; these paths win
+over `SQLITE_PATH` / `AUDIT_DB_PATH` in `.env`) and publishes `127.0.0.1:8093`
+(`RUNTIME_SECURITY_PORT` in `.env` moves it). `docker compose down` stops it; `down -v` also
+deletes the volume and the audit trail with it.
+
+### With plain Docker
+
+```bash
+docker build -t bulletproof-runtime-security .
+docker volume create bulletproof-runtime-security-data
+docker run -d --name bulletproof-runtime-security --env-file .env \
+  -e SQLITE_PATH=/security/runtime_security.sqlite -e AUDIT_DB_PATH=/security/audit_bus.sqlite \
+  -v bulletproof-runtime-security-data:/security -p 127.0.0.1:8093:8093 bulletproof-runtime-security
+curl -s http://127.0.0.1:8093/health
+```
+
+Ports follow the suite's shared table:
+[bulletproof-marketplace/PORTS.md](https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/PORTS.md)
+(runtime-security owns 8093).
+
+The service only records what callers send it: agents (or a gateway in front of them) call its
+API, and in the suite the event router's bridge daemon is one such feeder. See
+[docs/HOW-TO-USE.md](docs/HOW-TO-USE.md).
 
 ## Configuration
 
