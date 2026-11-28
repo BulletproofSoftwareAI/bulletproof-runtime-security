@@ -43,7 +43,7 @@ and a browser does not send it by itself: put the dashboard behind a reverse pro
 cp .env.example .env
 sed -i.bak -e "s/^RUNTIME_SECURITY_JWT_SECRET=.*/RUNTIME_SECURITY_JWT_SECRET=$(openssl rand -hex 32)/" \
            -e "s/^RUNTIME_SECURITY_ADMIN_TOKEN=.*/RUNTIME_SECURITY_ADMIN_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
-docker compose up -d --build --wait
+docker compose up -d --wait   # pulls the published image (pinned by digest in compose.yaml)
 curl -s http://127.0.0.1:8093/health
 TOKEN=$(sed -n 's/^RUNTIME_SECURITY_ADMIN_TOKEN=//p' .env)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8093/api/security/dashboard
