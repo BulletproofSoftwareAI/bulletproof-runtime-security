@@ -33,7 +33,9 @@ curl -s -H "Authorization: Bearer $RUNTIME_SECURITY_ADMIN_TOKEN" \
      http://127.0.0.1:8093/api/security/dashboard                     # everything else needs the token
 ```
 
-A dashboard is served at `/`.
+A dashboard is served at `/`. It needs the admin token like every route except `/health`,
+and a browser does not send it by itself: put the dashboard behind a reverse proxy that adds
+`X-Security-Token` ([How to use → Authentication](docs/HOW-TO-USE.md#authentication)).
 
 ### With Docker Compose
 
@@ -147,10 +149,11 @@ migration you must do when upgrading are listed in [CHANGELOG.md](CHANGELOG.md).
   2026-07-24 (score 933). It is a point-in-time report: two HIGH advisories against the
   then-pinned `cryptography` 48.0.1 (CVE-2026-69247, CVE-2026-69249) were published later
   and are fixed in 2.0.0 (`cryptography` 50.0.0).
-- [Accepted security risk](docs/SECURITY-ACCEPTED-RISK.md) — current state of the 2.0.0
-  container image (`trivy image`, 2026-10-29): no fixable HIGH/CRITICAL and none in the
-  Python dependencies, but **44 HIGH findings in Debian base-OS packages that have no fix
-  yet**, listed there and picked up by a rebuild once Debian ships fixes.
+- [Accepted security risk](docs/SECURITY-ACCEPTED-RISK.md) — current state of the release
+  container image (`trivy image`, regenerated 2026-11-28 for 2.0.10): no fixable
+  HIGH/CRITICAL and none in the Python dependencies, but **53 HIGH findings in Debian
+  base-OS packages that have no fix yet**, listed there and picked up by a rebuild once
+  Debian ships fixes.
 
 ## Media
 

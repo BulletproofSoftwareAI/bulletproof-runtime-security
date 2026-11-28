@@ -1,8 +1,8 @@
 # Installation
 
 `bulletproof-runtime-security` is a single FastAPI service (Python 3.12). It has
-no required external services to boot — it persists to local SQLite and will run
-with just a JWT secret set.
+no required external services to boot — it persists to local SQLite and needs two
+settings, an admin token and a JWT secret (see [Minimum configuration](#minimum-configuration)).
 
 ## Requirements
 
@@ -19,15 +19,20 @@ with just a JWT secret set.
 ```bash
 pip install -r requirements.txt
 cp .env.example .env       # then edit .env (see below)
-uvicorn app.main:app --env-file .env --host 0.0.0.0 --port 8093
+uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8093
 ```
+
+This binds to loopback only, like the README and `compose.yaml`. Use `--host 0.0.0.0`
+only when other machines must reach the API, and then behind TLS and a firewall.
 
 > The app does not load `.env` by itself — pass it with uvicorn's
 > `--env-file .env` (or export the variables in your shell) so the values in
 > your `.env` actually take effect.
 
-Open the dashboard at <http://localhost:8093/> and the health probe at
-<http://localhost:8093/health>.
+The health probe is <http://localhost:8093/health> (public). The dashboard at
+<http://localhost:8093/> needs the admin token: opened directly in a browser it answers
+401, because a browser does not send the header. Serve it through a reverse proxy that
+adds `X-Security-Token` ([How to use → Authentication](HOW-TO-USE.md#authentication)).
 
 ### Minimum configuration
 
@@ -59,7 +64,10 @@ for the full list of tunables.
 
 ## Run with Docker
 
-A [`Dockerfile`](../Dockerfile) is included (base `python:3.12-slim`, runs as a
+The simplest container install is Docker Compose: see
+[README → With Docker Compose](../README.md#with-docker-compose) and
+[`compose.yaml`](../compose.yaml). To run the image by hand instead, a
+[`Dockerfile`](../Dockerfile) is included (base `python:3.12-slim`, runs as a
 non-root `appuser`, healthcheck on `/health`).
 
 ```bash

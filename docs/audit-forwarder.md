@@ -179,6 +179,6 @@ On container restart:
 
 ## Integration with Governance
 
-Once an event is successfully POSTed (2xx response), the governance plugin's receiver writes it to its own audit database (`state/audit.db` inside the plugin directory) through the single-writer `AuditBus`. The forwarder tracks delivery status locally but never reads back from the host.
+Once an event is successfully POSTed (2xx response), the governance plugin's receiver writes it to its own audit database (`audit.db` in the governance plugin's data directory, which its own configuration sets) through the single-writer `AuditBus`. The forwarder tracks delivery status locally but never reads back from the host.
 
-See governance audit-ingest receiver documentation for rate limits, validation rules, and rejection reasons.
+See the governance [audit-ingest receiver documentation](https://github.com/BulletproofSoftwareAI/bulletproof-governance-plugin/blob/main/docs/audit-ingest-receiver.md) for rate limits, validation rules, and rejection reasons.
