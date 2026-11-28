@@ -4,6 +4,30 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.0.10 — 2026-11-28 standalone compose install
+
+No change to the service's code and no dependency change. A compose file for a standalone
+install and a base image pinned by digest.
+
+### Added
+
+- `compose.yaml`: builds the image, reads `.env`, keeps both SQLite databases on the named
+  volume `security-data` at `/security` (overriding the host-run paths in `.env`), maps
+  `host.docker.internal` for an audit receiver on the host, and publishes
+  `127.0.0.1:${RUNTIME_SECURITY_PORT:-8093}` with a healthcheck; no `container_name` (#7).
+- README: a compose quick start, a plain `docker build`/`docker run` recipe, what feeds the
+  service, and the suite's shared port-table link.
+
+### Build
+
+- The Dockerfile's base image is pinned by digest:
+  `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
+
+### Tests
+
+- `tests/test_config_documented.py` counts the variables that `compose.yaml` interpolates as
+  read, so the documented `RUNTIME_SECURITY_PORT` passes while an unread name still fails.
+
 ## 2.0.9 — 2026-11-14 guardian acts on behavioural anomalies; "high" is never weaker than "warning"
 
 One fix from the 2026-11-13 triage of the 2026-11-10 org security review (row 16, re-rated
