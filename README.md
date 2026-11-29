@@ -193,7 +193,8 @@ A NotebookLM-generated overview lives in [`media/`](media/): a narrated
 [explainer video](media/system-overview.mp4), a
 [briefing document](media/system-overview.md), and a
 [slide deck](media/bulletproof-runtime-security-deck.pdf). The overview infographic is
-[`docs/media/infographic.png`](docs/media/infographic.png) (shown above).
+[`docs/media/infographic.png`](docs/media/infographic.png) (shown above). The set describes 2.0.9 as
+shipped in Bulletproof suite v1.0.0 (2026-11-28); `docs/` describes the current release.
 
 ## License
 

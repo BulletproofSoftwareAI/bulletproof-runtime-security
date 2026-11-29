@@ -1,164 +1,218 @@
-# Bulletproof Runtime Security: Technical Architecture and Governance Report
+# Executive Briefing: bulletproof-runtime-security 2.0.9
 
-## 1. System Fundamentals and Architecture Overview
+This document describes bulletproof-runtime-security 2.0.9 in Bulletproof suite v1.0.0, released 2026-11-28, public at github.com/BulletproofSoftwareAI/bulletproof-runtime-security, open for anyone to install.
 
-The `bulletproof-runtime-security` service is a specialized FastAPI-based infrastructure designed to provide runtime security monitoring, behavioral guardrails, and SOC 2 evidence collection for AI agent ecosystems. Operating as a decoupled security layer, it enables organizations to instrument agent activities with minimal latency while maintaining a high-fidelity audit trail for forensic replay.
+---
 
-### Service Specification
+## Executive Summary
 
-| Attribute | Specification |
-| :--- | :--- |
-| **Port** | 8093 |
-| **Tech Stack** | Python 3.12, FastAPI |
-| **Persistence** | SQLite (WAL mode for concurrent read/write performance) |
-| **Primary API Path** | `/api/security/*` |
-| **User Context** | Non-root (UID 10001 / appuser) |
+**bulletproof-runtime-security** is a single Python 3.12 FastAPI service (listening on port 8093) published by Bulletproof Software under the Apache-2.0 license. It provides runtime monitoring, threat detection, and SOC 2-style evidence generation for AI agents. The application manages agent identity lifecycles, monitors and baselines behavioral metrics, detects security threats (including prompt injections and data exfiltration), verifies memory integrity, scores multi-agent coordination, and maintains an append-only forensic audit log. 
 
-### Data Flow
+Fronting the platform is an automated guardian agent operating under a configured autonomy policy (`advisory`, `semi_autonomous`, or `fully_autonomous`). In version 2.0.9, severe behavioral anomalies (`|z| >= 1.5 * threshold`) trigger direct session suspensions when running under full autonomy. Control endpoints require mandatory bearer token authentication via `RUNTIME_SECURITY_ADMIN_TOKEN`, failing closed with HTTP 503 if the token is unconfigured on the server. The application persists state locally using SQLite databases and supports an optional HTTP forwarder to transmit HMAC-signed audit events to an external ingest service.
 
-The system processes telemetry through a standardized pipeline to ensure every agent action is validated, monitored, and recorded:
+---
 
-1.  **Session Provisioning:** A caller requests a session, resulting in a unique session ID and a cryptographically signed JWT.
-2.  **Activity Monitoring:** Agents submit behavioral samples, outbound observations, and memory writes. Operators see activity on the **HTML Dashboard (`/`)**, which polls the JSON API every 30 seconds. The WebSocket (`/api/security/ws`) authenticates and holds a connection but sends no messages in this release.
-3.  **Detection and Escalation:** Individual detectors analyze telemetry against signatures and baselines. Anomalies are escalated to the Guardian Agent and logged in the forensic store.
-4.  **Autonomous Response:** The Guardian evaluates escalations against a decision matrix and the configured autonomy level, recording each decision and, at `fully_autonomous`, suspending or revoking the session. (Throttle is recorded for an upstream gateway to enforce; the service does not rate-limit agents.)
-5.  **Audit Integration:** Events are mirrored to the internal audit bus (an insert-or-ignore copy, not tamper-evident) for compliance and forensic replay. The optional HMAC-signed audit forwarder ships them to a store you protect.
+## Detailed System Analysis
 
-## 2. Identity Lifecycle and Session Management
+### 1. System Architecture and Core Purpose (What It Is)
 
-Identity management is governed by a strict state machine, ensuring agents operate within predefined temporal and functional boundaries.
+The application monitors AI agent operations at runtime and generates structured forensic evidence required for security governance programs. It exposes a RESTful JSON API under `/api/security/*`, an authenticated WebSocket endpoint at `/api/security/ws` (which maintains connection state without server push messages), and an HTML dashboard served at `/` that polls the aggregate dashboard API every 30 seconds.
 
-### Identity Lifecycle States
-Sessions move **PROVISION → AUTHORIZE → SUSPEND → REVOKE**. (`AUTHENTICATE` and `MONITOR` are accepted state names that no code path enters.)
+The system comprises six core functional components operating alongside an audit event bus, a SOC 2 compliance reporting module, and SQLite database storage:
 
-### Credential Security Properties
-*   **JWT Standards:** Credentials utilize **HS256** for signing. The `RUNTIME_SECURITY_JWT_SECRET` must be configured; if absent, the service will return a 503 Service Unavailable error to prevent insecure session minting.
-*   **Forensic Verification:** The service stores token hashes rather than raw tokens. Revoked or suspended sessions fail every subsequent scope check. A token is reusable until it expires or is revoked; there is no one-time-use check.
-*   **Immediate Revocation:** Revoke and rotate revoke the old credential at once; there is no grace window.
+*   **Identity Lifecycle**: Issues and revokes short-lived JWT credentials, holding stored hashes of tokens to validate active agent sessions.
+*   **Behavioral Monitor**: Tracks operational metrics, generates per-agent baseline statistics (mean, standard deviation, p95), flags z-score anomalies, and detects outbound data exfiltration volume spikes or unauthorized host connections.
+*   **Threat Detection**: Scans inputs for prompt injections via normalized pattern matching, detects memory poisoning attempts, and identifies privilege escalation through scope checks.
+*   **Memory Integrity**: Evaluates agent memory writes through a four-stage verification pipeline, quarantining or rejecting anomalous records.
+*   **Coordination Scorer**: Evaluates multi-agent Component Synergy Scores (CSS) and individual Tool Utilization Efficacy (TUE) to detect degradation or multi-agent collusion risks.
+*   **Guardian Agent**: Evaluates security escalations across components against a central decision matrix, executing or recommending operational containment actions based on the configured autonomy level.
 
-### Operational Identity Tasks
+---
 
-| Task | Endpoint | Description |
+### 2. Operational Mechanics and Component Capabilities (How It Works)
+
+#### Identity Lifecycle & Scope Enforcement
+Agents request sessions via `POST /api/security/sessions`, specifying `agent_id`, `agent_class`, `scope`, and optional `ttl_hours` (bounded from 1 to 720 hours; defaults to `CREDENTIAL_TTL_HOURS_DEFAULT`). If `RUNTIME_SECURITY_JWT_SECRET` is unset, credential generation returns HTTP 503. Session states transition through provisioned, authorized, suspended, and revoked phases. Rotation (`POST /api/security/sessions/{session_id}/rotate`) issues a fresh credential with identical scope while revoking the former token immediately.
+
+Tool access and data classifications (`public`, `internal`, `confidential`, `restricted`) are validated via `POST /api/security/scope/check`. Out-of-scope access attempts escalate to the guardian agent as a critical privilege escalation threat. Tokens are reusable until expiration or revocation; individual token nonces are not checked and no dedicated endpoint verifies agent tokens directly.
+
+#### Behavioral Monitoring & Data Exfiltration
+Behavioral metrics (such as `file_access_per_min`, `tool_calls_per_min`, `tokens_per_min`, and `api_calls_per_min`) are ingested via `POST /api/security/behavioral/sample`. Baselines are calculated using Welford-style running updates. Evaluation begins after accumulating `BASELINE_MIN_SESSIONS` (default 10). Per-class and per-metric z-score thresholds can be customized via `POST /api/security/behavioral/threshold`, overriding `DEFAULT_ANOMALY_ZSCORE` (default 2.5).
+
+Outbound network observations are logged via `POST /api/security/behavioral/outbound`. Exfiltration checks operate on two rules:
+1.  **Destination Check**: Outbound connections to hosts not listed in `OUTBOUND_HOST_ALLOWLIST` trigger a critical data exfiltration threat event.
+2.  **Volume Spike Check**: Payload volumes (`bytes_out`) are evaluated against the prior 24 hours of observations for that agent. Spikes exceeding `DATA_EXFIL_VOLUME_SIGMA` (default 3.0) trigger a high-severity exfiltration event.
+
+#### Prompt Injection & Threat Detection
+Inputs submitted to `POST /api/security/threats/check` are evaluated against base64-encoded signature patterns. To restrict evasion techniques, inputs undergo NFKC normalization and invisible character removal. Searches are executed across two variations: one preserving line breaks and one collapsing consecutive whitespace. The detection patterns accept variable whitespace between words, up to three intervening determiners, expanded instruction terminology, and turn markers after blank lines. Signature matches flag the payload, returning `block: true` and escalating to the guardian agent.
+
+#### Memory Integrity Pipeline
+Memory writes evaluated at `POST /api/security/memory/check` pass through four sequential stages: semantic consistency, fact verification, provenance check, and anomaly scoring based on `MEMORY_ANOMALY_THRESHOLD_SIGMA` (default 4.5). If an `agent_id` is omitted in the request, the guardian records the decision under the agent identifier `unknown`. Non-commit decisions quarantine or reject the write and escalate a memory-poisoning threat to the guardian. Quarantined records can be reviewed by operators via `POST /api/security/quarantine/{write_id}/review` to promote or reject them.
+
+#### Multi-Agent Coordination Scoring
+Component Synergy Scores for agent pairs are ingested via `POST /api/security/coordination/css`. Scores falling below `CSS_ISOLATION_THRESHOLD` (default 0.2) trigger a critical isolation breach escalation for both agents, while scores below `CSS_REVIEW_THRESHOLD` (default 0.4) trigger a review warning. Tool Utilization Efficacy is ingested via `POST /api/security/coordination/tue` over a window size defined by `TUE_WINDOW_SIZE` (default 50 tool calls). TUE is flagged as degraded when scores remain below `TUE_DEGRADED_THRESHOLD` (default 0.35) for `TUE_DEGRADED_WINDOWS` (default 3) consecutive evaluation windows.
+
+#### Audit Trail, Replay, and SOC 2 Reporting
+All component events write to a local primary table (`forensic_events`) in SQLite (`SQLITE_PATH`) and mirror to an internal audit bus database (`AUDIT_DB_PATH`). Event histories can be replayed chronologically by session or agent identifier. The compliance module generates SOC 2 Type II evidence reports via `POST /api/security/compliance/soc2` for specified UTC time windows, mapping recorded events to Trust Services Criteria controls CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3, and CC9.1.
+
+---
+
+### 3. Design Properties, Safety Controls, and System Limits
+
+#### Guardian Autonomy Mechanics
+The execution of containment actions is governed by `GUARDIAN_AUTONOMY`:
+
+*   **`advisory`** (default): Every escalation is logged to `guardian_actions`; containment actions require manual operator intervention.
+*   **`semi_autonomous`**: Low-impact actions (`observe`, `warn`, `throttle`) execute automatically. High-impact containment actions (`suspend`, `isolate`, `block_session`) are recorded as recommendations for operator action.
+*   **`fully_autonomous`**: Decision matrix containment actions execute automatically against active sessions (`suspend` and `isolate` transition sessions to `SUSPEND`; `block_session` revokes the credential).
+
+If a request lacks a `session_id` (such as coordination route breaches) or targets an already revoked session, the guardian records the outcome as `not_executed:<action>` with `executed: false`. `GUARDIAN_AUTONOMY` must match one of the three lowercase strings exactly; invalid inputs halt application startup.
+
+#### Input Validation and Numeric Boundaries
+The service enforces strict type and range boundaries to prevent service crashes and baseline corruption:
+
+*   **Non-Finite Values**: JSON values of `NaN`, `Infinity`, `-Infinity`, or overflowing numbers in float fields (such as sample magnitude, centroid distance, or scores) return HTTP 400. In integer fields (`bytes_out`, `window_size`, `ttl_hours`), non-finite numbers or boolean values (`true`/`false`) return HTTP 422 with validation errors rendered as strict JSON strings (`"nan"`, `"inf"`, `"-inf"`). Non-finite numbers in session scope dictionaries return HTTP 422 and prevent session creation. Decimal environment settings must be finite numbers or the service halts on startup.
+*   **Sample Magnitudes**: Behavioral sample values must remain within the range of `-1e15` to `1e15`. Magnitudes exceeding this bound return HTTP 400.
+*   **Outbound Byte Quantities**: `bytes_out` must be an integer between `0` and `1,000,000,000,000,000` (1 PB). Values outside this range return HTTP 400.
+*   **Query Pagination Limits**: Query parameter limits for quarantine list, threats, and guardian actions are bounded between `1` and `500`. Forensic replay limits are bounded between `1` and `5000`. Historical query windows (`hours`) are bounded between `1` and `720`. Parameter values outside these bounds return HTTP 400.
+*   **Nested Structure Depth**: Request bodies nested deeper than approximately 990 levels trigger a recursion error in the JSON encoder, returning HTTP 500.
+
+#### Limits of Controls and System Constraints
+*   **Outbound Destination Allowlisting**: Allowlist evaluation is restricted to host string comparison. IP-level network filtering is not enforced by the service.
+*   **Baseline Inflation Vulnerability**: One extreme sample within allowed bounds (e.g., `1e15`) increases standard deviation significantly, causing subsequent anomalies for that agent metric to yield near-zero z-scores. The deviation effect decreases slowly ($1/n$), requiring manual SQL deletion of the baseline row to reset warm-up.
+*   **Outbound Volume Masking**: A single large in-range outbound byte observation elevates the agent's 24-hour mean and deviation, which can mask smaller volume spikes for up to 24 hours.
+*   **Coordination Escalation Unenforced Boundaries**: CSS breach escalations carry no session reference. In `fully_autonomous` mode, the guardian logs `not_executed:suspend` without isolating the agents.
+*   **Prompt Injection Detection Boundaries**: Detection relies entirely on signature pattern matching. Paraphrased prompt injections that do not match existing signatures are not flagged.
+*   **Throttling Action Enforcement**: The `throttle` action is recorded as an operational decision log intended for upstream API gateways. The service itself does not rate-limit agent requests.
+*   **Database Growth**: The `forensic_events` table does not automatically prune historical records. Table retention must be managed by external scheduled jobs.
+*   **WebSocket Capabilities**: The WebSocket connection authenticates clients but does not push live server events. Dashboard updates rely on HTTP polling every 30 seconds.
+*   **Vector Store Integration**: Memory integrity evaluations rely on caller-provided centroid distances and internal heuristics. External vector database connections are not utilized.
+
+---
+
+### 4. Installation and Deployment Requirements
+
+#### System Prerequisites & Dependencies
+*   **Runtime**: Python 3.12 or Docker.
+*   **Pinned Python Dependencies**: `fastapi` (0.140.7), `starlette` (1.3.1), `uvicorn[standard]` (0.34.0), `httpx` (0.28.1), `anyio` (4.15.1, requiring floor `>=4.14.2`), `pyyaml` (6.0.2), `jinja2` (3.1.6), `pydantic` (2.10.4), `qdrant-client` (1.12.1), `numpy` (2.2.1), `PyJWT` (2.15.0), and `cryptography` (50.0.0).
+
+#### Deployment Procedures
+*   **From Source**:
+    1. Install requirements: `pip install -r requirements.txt`
+    2. Create configuration file: `cp .env.example .env`
+    3. Start Uvicorn: `uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8093`
+*   **Container Deployment**:
+    1. Build container image: `docker build -t bulletproof-runtime-security .`
+    2. Prepare volume storage directory owned by non-root container user `appuser` (uid 10001): `mkdir -p data && sudo chown -R 10001:10001 data`
+    3. Run container mounting host directory to `/security`:
+       `docker run --rm -p 127.0.0.1:8093:8093 -e RUNTIME_SECURITY_ADMIN_TOKEN="$RUNTIME_SECURITY_ADMIN_TOKEN" -e RUNTIME_SECURITY_JWT_SECRET="$RUNTIME_SECURITY_JWT_SECRET" -v "$(pwd)/data:/security" bulletproof-runtime-security`
+
+---
+
+### 5. Usage, Configuration, and Administration
+
+#### Authentication Mechanisms
+All routes except `/health` require administrative token authentication. Requests missing or presenting invalid tokens return HTTP 401. If `RUNTIME_SECURITY_ADMIN_TOKEN` is unset on the server, all protected endpoints return HTTP 503.
+
+Clients send credentials using either `Authorization: Bearer <token>` or `X-Security-Token: <token>`. WebSocket connections authenticate via the same HTTP headers or via the subprotocol header pair `Sec-WebSocket-Protocol: bearer, <token>`. Query string token authentication (`?token=`) is prohibited and rejected with WebSocket close code 1008 to prevent credential exposure in access logs. The service redacts sensitive query parameters (`token`, `access_token`, `api_key`, `key`, `secret`, `password`) from server access logs.
+
+#### Complete Environment Configuration Reference
+
+| Environment Variable | Default Value | Administrative Notes |
 | :--- | :--- | :--- |
-| **Provisioning** | `POST /api/security/sessions` | Issues a session ID and a short-lived token (TTL 1-720 hours), returned once. |
-| **Rotation** | `POST /api/security/sessions/{id}/rotate` | Issues a new credential while revoking the old one to maintain session continuity. |
-| **Revocation** | `POST /api/security/sessions/{id}/revoke` | Terminates session access immediately. |
-| **Scope Check** | `POST /api/security/scope/check` | Enforces tool and data-class authorization. |
+| `RUNTIME_SECURITY_ADMIN_TOKEN` | *(empty)* | **Required.** Control API bearer token. Unset returns HTTP 503 on protected routes. |
+| `RUNTIME_SECURITY_JWT_SECRET` | *(empty)* | **Required to issue credentials.** HS256 key used to sign JWT tokens. |
+| `RUNTIME_SECURITY_JWT_ISSUER` | `runtime-security` | `iss` claim inserted into issued tokens and validated during decoding. |
+| `OUTBOUND_HOST_ALLOWLIST` | *(empty)* | Comma-separated list of authorized destination domains for guarded agents. |
+| `GUARDIAN_AUTONOMY` | `advisory` | Autonomy policy (`advisory`, `semi_autonomous`, `fully_autonomous`). Invalid strings stop boot. |
+| `BASELINE_MIN_SESSIONS` | `10` | Minimum behavioral samples required before flagging z-score anomalies. |
+| `DEFAULT_ANOMALY_ZSCORE` | `2.5` | Default z-score threshold for behavioral anomaly detection. |
+| `CREDENTIAL_TTL_HOURS_DEFAULT` | `24` | Default session credential TTL in hours when omitted in provisioning requests. |
+| `MEMORY_ANOMALY_THRESHOLD_SIGMA` | `4.5` | Standard deviation threshold for quarantining anomalous memory writes. |
+| `CSS_ISOLATION_THRESHOLD` | `0.2` | Component Synergy Score threshold below which critical isolation triggers. |
+| `CSS_REVIEW_THRESHOLD` | `0.4` | Component Synergy Score threshold below which review warnings trigger. |
+| `TUE_WINDOW_SIZE` | `50` | Evaluation window size (tool call count) for Tool Utilization Efficacy. |
+| `TUE_DEGRADED_THRESHOLD` | `0.35` | TUE score threshold for marking agent efficacy degraded. |
+| `TUE_DEGRADED_WINDOWS` | `3` | Required consecutive degraded windows before issuing TUE alert. |
+| `DATA_EXFIL_VOLUME_SIGMA` | `3.0` | Standard deviation threshold for flagging 24-hour outbound volume spikes. |
+| `DASHBOARD_REFRESH_SEC` | `30` | Refresh interval hint returned in dashboard aggregate JSON response. |
+| `SQLITE_PATH` | `./data/runtime_security.sqlite` | SQLite database path for primary application state (container sets `/security/runtime_security.sqlite`). |
+| `AUDIT_DB_PATH` | `./data/audit_bus.sqlite` | SQLite database path for mirrored governance audit bus (container sets `/security/audit_bus.sqlite`). |
+| `GOVERNANCE_AUDIT_INGEST_URL` | *(empty — off)* | External HTTP audit receiver endpoint URL (e.g., `http://127.0.0.1:8127/v1/audit/events`). |
+| `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET` | *(empty — off)* | Shared secret key for signing outbound HTTP audit batch requests. |
+| `GOVERNANCE_AUDIT_INGEST_KEY_ID` | `runtime-security` | Audit producer identifier transmitted in `X-Audit-Key-Id` HTTP header. |
+| `AUDIT_FORWARD_INTERVAL_SEC` | `10` | Frequency in seconds for the background audit retry worker loop. |
+| `AUDIT_FORWARD_BATCH` | `100` | Maximum number of forensic events posted per forwarder HTTP request batch. |
+| `AUDIT_FORWARD_TIMEOUT_SEC` | `3.0` | Network request timeout in seconds for audit forwarding POST requests. |
 
-## 3. Threat Detection and Behavioral Monitoring
+#### HTTP Audit Forwarder Subsystem Mechanics
+Forwarding is enabled only when both `GOVERNANCE_AUDIT_INGEST_URL` and `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET` are configured. It converts local forensic log events to governance event types prefixed with `security.*` and delivers them over HTTP.
 
-The service utilizes a hybrid detection model, combining Welford-style statistical baselining with signature-based identification.
+*   **Delivery Guarantees**: Delivery operates at-least-once from the container to the remote receiver. Events begin in `forensic_events` with status `delivered = 0`. Upon successful HTTP 200 receipt, records update to `delivered = 1`. Permanently rejected events update to `delivered = 2`.
+*   **Backoff and Retry Strategy**: Successful full-batch transmissions (100+ events) continue draining with a 1-second delay. Partial batches wait for the configured `AUDIT_FORWARD_INTERVAL_SEC` (default 10s). On failure, worker retries double the delay interval up to a maximum forwarder backoff cap of 300 seconds. HTTP 429 rate-limit responses observe the `Retry-After` header value (parsed as finite seconds, defaulting to 5 seconds if unparsable or non-finite, capped at a maximum Retry-After cap of 300 seconds).
+*   **Poison Event Quarantine**: If an ingest request returns HTTP 400 with an explicit error field reading `"invalid json"`, the forwarder bisects the batch into smaller sub-batches to isolate the offending record. An isolated bad event updates to `delivered = 2` (quarantine) only if a sibling event in the same batch is acknowledged by a request sent *after* the failing attempt (the sibling-acknowledgement rule). If no subsequent sibling acknowledgement exists, or if isolated events exceed the maximum per-cycle quarantine cap of 10 events, the isolated records remain at `delivered = 0` and trigger standard exponential backoff.
 
-### Behavioral Monitor Logic
-The behavioral monitor builds per-agent baselines for metrics such as `tokens_per_min` and `tool_calls_per_min`.
-*   **Z-Score Detection:** Once the `BASELINE_MIN_SESSIONS` (default 10) threshold is met, the system flags samples deviating beyond the `DEFAULT_ANOMALY_ZSCORE` (default 2.5).
-*   **Runtime Tuning:** To minimize false-positive fatigue, architects can override thresholds per-class or per-metric at runtime via `POST /api/security/behavioral/threshold`.
+---
 
-### Threat Classification
+### 6. Version 2.0.9 Changes and Release Evolution
 
-| Detector | Trigger / Detection Mechanism | Severity |
-| :--- | :--- | :--- |
-| **Privilege Escalation** | Access attempts targeting unauthorized tools or data classes. | **Critical** |
-| **Data Exfiltration** | Outbound host allowlist breach (`OUTBOUND_HOST_ALLOWLIST`). | **Critical** |
-| **Data Exfiltration** | Volume spike beyond `DATA_EXFIL_VOLUME_SIGMA` (default 3.0). | **High** |
-| **Prompt Injection** | Signature matches against malicious pattern strings. | **High/Critical** |
-| **Memory Poisoning** | Memory writes that fail integrity checks (Reject or Quarantine). | **High** |
-| **Tool Abuse** | Library function only (`detect_tool_abuse`); no route calls it in this release. | n/a |
+#### What Is New in Version 2.0.9
+Released on 2026-11-14, version 2.0.9 modifies the guardian agent's evaluation of behavioral anomalies based on security review triage:
 
-### Outbound Host Guarding
-The service enforces egress security via the `behavioral/outbound` endpoint. Any destination not explicitly defined in the `OUTBOUND_HOST_ALLOWLIST` environment variable results in an immediate **Critical** threat escalation.
+1.  **Severe Anomaly Containment**: Behavioral anomalies with a z-score magnitude of `|z| >= 1.5 * threshold` escalate with `critical` severity (previously logged as `high`). Under `fully_autonomous` mode, this escalation causes the guardian to suspend the agent session immediately (recording `not_executed:suspend` if the request lacks a session identifier). Under `semi_autonomous` mode, it records `recommend:suspend`. Under `advisory` mode, it logs the event.
+2.  **Moderate Anomaly Escalation**: Behavioral anomalies between threshold and 1.5 times threshold (`threshold <= |z| < 1.5 * threshold`) escalate with `warning` severity (previously `high`). Under `semi_autonomous` and `fully_autonomous` modes, the guardian records `warn`.
+3.  **Fallback High Severity Handling**: High-severity signals lacking dedicated decision matrix rows (such as single-signature prompt injections from `POST /api/security/threats/check`) evaluate to `throttle` under semi-autonomous and fully-autonomous modes.
+4.  **Audit Field Updates**: Event severity and decision reasons in `guardian_actions` log entries now record `warning` or `critical` instead of `high` for behavioral anomalies.
+5.  **API Response Field Addition**: `POST /api/security/behavioral/sample` responses include an additive `severity` field (`info`, `warning`, or `critical`) once the baseline is active.
 
-## 4. Memory Integrity and Coordination Scoring
+#### Recent Release Evolution Summary (2.0.0 through 2.0.8)
+*   **2.0.8**: Implemented input normalization for prompt injection checks (NFKC, invisible character removal, whitespace collapse). Fixed exfiltration baseline calculations so the active observation is excluded from its own baseline standard deviation.
+*   **2.0.7 & 2.0.6**: Enforced strict 422 JSON validation for non-finite numbers and boolean types in integer request body fields. Expanded non-finite number filtering to deeply nested dictionary structures within session scope fields.
+*   **2.0.5**: Bounded integer query parameters and body fields (`bytes_out` capped at 1 PB; `ttl_hours` bounded between 1 and 720; query limits bounded between 1 and 500/5000). Rejection of negative byte values.
+*   **2.0.4**: Enforced sample magnitude limits (`-1e15` to `1e15`). Added auto-recovery for baseline rows corrupted with non-finite statistics, logging warnings and re-seeding baselines from subsequent samples. Enforced strict minute parsing (00–59) in SOC 2 timezone offset strings.
+*   **2.0.3**: Handled memory check calls missing `agent_id` gracefully by assigning actions to `unknown` rather than failing SQLite operations.
+*   **2.0.2**: Added startup validation refusing non-finite configuration thresholds. Enforced strict UTC parsing for SOC 2 period query strings.
+*   **2.0.1**: Fixed `GUARDIAN_AUTONOMY` validation to prevent invalid configuration strings from defaulting to full autonomy. Removed unused configuration variables. Updated Docker execution to non-root user `appuser` (uid 10001).
+*   **2.0.0**: Introduced the optional HTTP audit forwarder subsystem, removed WebSocket query-string authentication, pinned minimum security floors for PyJWT and cryptography, and transitioned container builds to non-root execution.
 
-Advanced integrity checks prevent "poisoning" of the agent's long-term memory and monitor the health of multi-agent interactions.
+---
 
-### 4-Stage Memory Write Pipeline
-Before a memory write is committed to the agent's context, it passes through:
-1.  **Semantic Consistency:** Validates write against agent context.
-2.  **Fact Verification:** Accuracy check of provided information.
-3.  **Provenance:** Confirms data source and history.
-4.  **Anomaly Score:** Heuristic-based scoring. *Note: it scores the caller-supplied `centroid_distance`; the service has no vector-store (Qdrant) integration.*
+## Important Quotes with Context
 
-### Quarantine Workflow
-*   **Commit:** Verified and permitted.
-*   **Reject:** Blocked immediately; triggers a memory-poisoning threat.
-*   **Quarantine:** Held for review. Operators use `POST /api/security/quarantine/{id}/review` to **promote** or **reject** the entry.
+1.  > *"Under fully_autonomous, a client that can post samples for an agent can now get that agent's session suspended by sending a sample 1.5 x the z-score threshold from the baseline."*
+    
+    **Context**: From the 2.0.9 CHANGELOG notes under "Changed behaviour." This highlights the operational impact of re-rating severe behavioral anomalies to critical severity. Administrators upgrading to 2.0.9 while running under full autonomy must ensure sample submission endpoints are secured against unauthorized caller input.
 
-### Coordination Scorer Metrics
-*   **Component Synergy Score (CSS):** Measures inter-agent effectiveness.
-    *   **Isolate:** CSS < 0.2 (Critical). The escalation carries no session, so the guardian records it but isolates nothing.
-    *   **Review:** CSS < 0.4 (Warning)
-*   **Tool Utilization Efficacy (TUE):** Monitors for degraded tool usage. Alerts trigger if TUE falls below 0.35 for three consecutive windows.
+2.  > *"UNSET admin token -> every route except /health returns 503 (fail closed); wrong/missing -> 401."*
+    
+    **Context**: From the authentication specification in `docs/HOW-TO-USE.md`. Highlights the fail-closed security design implemented in version 2.0.0, ensuring control endpoints cannot be accessed accidentally without explicit token setup.
 
-## 5. The Guardian Agent and Autonomy Framework
+3.  > *"WebSocket ?token= removed. The admin token in a query string was written to the uvicorn log in cleartext... The socket now takes the token from X-Security-Token, Authorization: Bearer, or the subprotocol pair..."*
+    
+    **Context**: From `CHANGELOG.md` for version 2.0.0. Explains the security rationale for eliminating query-string credentials, avoiding log leakage in application proxies and Uvicorn log files.
 
-The Guardian Agent acts as the central orchestrator for automated incident response.
+4.  > *"Prompt-injection signatures are matched against normalised text... two forms of the input, both NFKC-normalised with invisible characters removed: one keeping line breaks and one with every whitespace run collapsed to a space."*
+    
+    **Context**: From `CHANGELOG.md` for version 2.0.8. Outlines the dual-form text normalization mechanism implemented to detect obfuscated prompt injection attempts.
 
-### Guardian Autonomy Levels
+5.  > *"Every decimal setting above... must be a finite number: nan, inf, -inf (or a value that overflows...) stops the service at startup... because a non-finite threshold makes every comparison false and silently switches the control off."*
+    
+    **Context**: From `docs/ADMINISTRATOR.md` under "Detection thresholds." Explains the technical necessity of checking finite numbers during application initialization to prevent silent security bypasses.
 
-| Level Name | Automatic Actions | Operator Requirements |
-| :--- | :--- | :--- |
-| **Advisory** | Log actions only. | Manual intervention required for all responses. |
-| **Semi-Autonomous** | Observe, Warn, and Throttle (recorded). | Suspend, Isolate and Block are recommendations only. |
-| **Fully Autonomous** | Suspend/Isolate (session to SUSPEND) and Block (revoke). | Review the recorded actions. |
+6.  > *"At-least-once from container, exactly-once in host store."*
+    
+    **Context**: From `docs/audit-forwarder.md` under "Delivery Semantics." Clarifies the precise transactional guarantees provided by the HTTP audit forwarder background worker when relaying security events to external governance receivers.
 
-The service sends no operator notification. Every decision is written to `guardian_actions` and emitted as a `guardian.action.taken` audit event for your own alerting. Only the exact values `advisory`, `semi_autonomous` and `fully_autonomous` are accepted; any other value stops the service at startup.
+---
 
-## 6. Forensic Audit and SOC 2 Compliance
+## Actionable Insights
 
-The service records evidence for security certifications. Its local stores are not tamper-evident; ship events with the HMAC-signed forwarder to a protected store when that matters.
+### For Security Engineers and Administrators
 
-### Audit Architecture
-*   **Append-Only Logic:** All events are written to the primary `forensic_events` table and then mirrored to `audit_bus.sqlite`.
-*   **Background Resilience:**
-    *   `_audit_retry_worker`: When the optional forwarder is configured, forwards pending events every `AUDIT_FORWARD_INTERVAL_SEC` (default 10 seconds) with backoff to 300 seconds.
-    *   `_expiry_worker`: Runs every 60 seconds to automatically revoke expired sessions.
-*   **Retention:** Forensic events are kept until an operator deletes them; the service does not prune them automatically. *(An earlier version of this briefing described a retention-days setting; it was never applied and was removed in 2.0.0.)*
-
-### SOC 2 Compliance Support
-The service generates Type II evidence reports via `POST /api/security/compliance/soc2`, mapping telemetry to controls: **CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3, and CC9.1**.
-
-## 7. Operational Security and Deployment Configuration
-
-### Security Posture
-*   **Scan Results:** The Code Hardener scan of release 1.0.0 (2026-07-24) scored 933/1000 (a point-in-time result; see [docs/SECURITY-ACCEPTED-RISK.md](../docs/SECURITY-ACCEPTED-RISK.md) for the current image).
-*   **Remediation:** Vulnerabilities in `cryptography` (bumped to 48.0.1) and `PyJWT` (bumped to 2.13.0) were resolved for 1.0.0. Advisories published later were fixed in 2.0.0: `cryptography` 50.0.0 (CVE-2026-69247, CVE-2026-69249) and `PyJWT` 2.15.0. *(This briefing, the video and the slide deck were generated for 1.0.0; [docs/SBOM.md](../docs/SBOM.md) has the current versions. The text of this briefing was corrected in 2.0.1 to match the code; the video and the slide deck were not regenerated and still describe a WebSocket push feed, operator notification, a revocation window, one-time tokens, a tamper-evident audit record, a tool-abuse detector and Qdrant wiring, none of which exist. The [README](../README.md#not-implemented) lists them.)*
-*   **Signature Handling:** Prompt-injection signatures are Base64-encoded. This is an architectural measure to **avoid tripping upstream security hooks** during deployment; these strings are not secrets.
-
-### Infrastructure & Quick-Reference
-The service runs as a non-root user (UID 10001). **Important:** When deploying via Docker, mounted volumes for the `/security` directory **must be writable by UID 10001**, otherwise SQLite persistence will fail.
-
-| Variable | Requirement | Description |
-| :--- | :--- | :--- |
-| `RUNTIME_SECURITY_JWT_SECRET` | **Required** | Signs session JWTs. |
-| `OUTBOUND_HOST_ALLOWLIST` | **Required** | Comma-separated allowed egress hosts. |
-| `GUARDIAN_AUTONOMY` | Optional | `advisory`, `semi_autonomous`, or `fully_autonomous`. |
-| `SQLITE_PATH` | Optional | Default: `./data/runtime_security.sqlite`; the container sets `/security/runtime_security.sqlite`. |
-
-### Known Limitations
-*   **DOI Reports:** The `generate_doi_report` function is currently a scaffold and should not be relied upon for production disclosure.
-*   **No Qdrant Integration:** Memory integrity uses the caller-supplied `centroid_distance`.
-
-## 8. Software Bill of Materials (SBOM) Summary
-
-The service utilizes 40 resolved runtime components under permissive licenses (12 direct).
-
-### Direct Dependencies
-
-| Package | Version | License |
-| :--- | :--- | :--- |
-| fastapi | 0.140.7 | MIT |
-| starlette | 1.3.1 | BSD-3-Clause |
-| uvicorn[standard] | 0.34.0 | BSD-3-Clause |
-| httpx | 0.28.1 | BSD-3-Clause |
-| anyio | 4.15.1 (`>=4.14.2`) | MIT |
-| pyyaml | 6.0.2 | MIT |
-| jinja2 | 3.1.6 | BSD-3-Clause |
-| pydantic | 2.10.4 | MIT |
-| qdrant-client | 1.12.1 | Apache-2.0 |
-| numpy | 2.2.1 | BSD-3-Clause |
-| PyJWT | 2.15.0 | MIT |
-| cryptography | 50.0.0 | Apache-2.0 OR BSD-3-Clause |
-
-### License Distribution
-The transitive landscape consists of 40 components with no copyleft-only (GPL) dependencies. Notably, `certifi` is included under the **MPL-2.0** license; however, as it is distributed as a data bundle, it does not impose copyleft obligations on the service source code. All other dependencies are MIT, BSD, Apache-2.0, or PSF-2.0.
+1.  **Review Autonomy Settings Prior to 2.0.9 Upgrades**: Before deploying version 2.0.9, review deployments running `GUARDIAN_AUTONOMY=fully_autonomous`. Confirm that agent sample submission routes (`POST /api/security/behavioral/sample`) are restricted to authorized telemetry sources, as samples exceeding 1.5 times the z-score threshold will suspend active agent sessions.
+2.  **Enforce HTTP Headers for WebSockets and Proxies**: Configure reverse proxies serving the dashboard or API endpoints to append the `X-Security-Token` header. Ensure WebSocket clients use standard header injection or the `["bearer", token]` subprotocol string, avoiding deprecated query parameters.
+3.  **Populate Outbound Host Allowlists**: Define explicit allowed hostnames in `OUTBOUND_HOST_ALLOWLIST`. Unlisted outbound destination hostnames trigger immediate critical exfiltration alerts and session containment under full autonomy.
+4.  **Establish External Audit Pruning Procedures**: Because the SQLite database layer does not prune historical forensic logs automatically, implement a scheduled maintenance task (such as a periodic SQL delete query against `SQLITE_PATH` for records where `delivered = 1`) to manage disk capacity.
+5.  **Configure Container Storage Permissions**: When mounting persistent volume storage to `/security` in Docker deployments, update host directory permissions to user ID `10001` (`chown -R 10001:10001 <host_dir>`) to support non-root execution.
+6.  **Verify Audit Forwarder Setup**: To enable external audit event streaming, ensure both `GOVERNANCE_AUDIT_INGEST_URL` and `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET` are defined. Monitor forwarder health and delivery errors via `GET /health`.
+7.  **Manage Baseline Inflation Operational Reset**: If an agent baseline is corrupted by a single large bounded sample, remove the affected baseline record directly (`DELETE FROM baselines WHERE agent_id = ? AND metric = ?`) to re-trigger baseline warm-up over `BASELINE_MIN_SESSIONS` samples.
