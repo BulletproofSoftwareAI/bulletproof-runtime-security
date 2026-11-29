@@ -1,7 +1,7 @@
 # Standalone stack for bulletproof-runtime-security: the service alone, SQLite on a named volume.
 #
 #   cp .env.example .env        # then set RUNTIME_SECURITY_JWT_SECRET and RUNTIME_SECURITY_ADMIN_TOKEN (README)
-#   docker compose up -d --build --wait
+#   docker compose up -d --wait   # pulls the release image pinned below
 #   curl -s http://127.0.0.1:8093/health
 #
 # Settings come from .env. The two SQLite databases live on the "security-data" volume at
