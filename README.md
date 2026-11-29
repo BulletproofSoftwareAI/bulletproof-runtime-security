@@ -76,7 +76,13 @@ API, and in the suite the event router's bridge daemon is one such feeder. See
 
 ## Configuration
 
-Everything is env-driven — see [`.env.example`](.env.example). Key settings:
+Everything is env-driven — see [`.env.example`](.env.example). Some settings the code
+reads are not in that file: `CSS_REVIEW_THRESHOLD`, `CSS_ISOLATION_THRESHOLD`,
+`TUE_WINDOW_SIZE`, `TUE_DEGRADED_THRESHOLD`, `TUE_DEGRADED_WINDOWS`,
+`DASHBOARD_REFRESH_SEC`, `RUNTIME_SECURITY_JWT_ISSUER`, `GOVERNANCE_AUDIT_INGEST_KEY_ID`
+and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` and
+`AUDIT_FORWARD_TIMEOUT_SEC`. The [Administrator guide](docs/ADMINISTRATOR.md) and
+[Audit forwarder](docs/audit-forwarder.md) list every one. Key settings:
 
 - **`RUNTIME_SECURITY_ADMIN_TOKEN`** — required; every route except `/health` refuses
   requests until it is set (fail closed: HTTP 503), and answers 401 without it. Send it as
@@ -124,6 +130,32 @@ These were described in earlier docs but do not exist in this release:
 - The audit bus mirror is a plain insert-or-ignore copy, not tamper-evident (no hash
   chain or signature). Use the HMAC-signed [audit forwarder](docs/audit-forwarder.md) to
   ship events to a store you protect.
+
+## Place in the Bulletproof suite
+
+[bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) runs
+the Bulletproof tools as one Docker Compose stack.
+[Bulletproof suite v1.0.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.0),
+released 2026-11-28, records:
+
+- **Pinned release.** `components.lock` pins this repo at tag `v2.0.9`, commit
+  `afe807854d8e34e25d43c0369c89c2ca960ef9c8`, for the `python-services` image.
+  `v2.0.10` is not in that release.
+- **How it is built there.** `build/components/runtime-security.sh` installs the app under
+  `/opt/bp/runtime-security` in a venv filled from a hash-pinned requirements file, on the
+  image's Python 3.14. `build/components/runtime-security.overrides` changes three of
+  v2.0.9's pins to releases with Python 3.14 wheels (`pydantic` 2.14.1, `pyyaml` 6.0.3,
+  `numpy` 2.5.4) and leaves out `qdrant-client`, which `requirements.txt` pins but `app/`
+  never imports. The build stops if the app's code names a module that was left out.
+- **How it runs there.** It has its own container, `bulletproofsoftware-runtime-security`
+  by default, from the `python-services` image. The service listens on `127.0.0.1:8093`
+  inside it and is reached only through that container's relay on port 8180, by the front
+  door and the home app. Its admin token and JWT secret come from its own secrets
+  directory, and its SQLite databases and reports are on the `runtime-security-data`
+  volume.
+- **API access there.** The front door routes `/api/runtime-security/*` to this service
+  only for a signed-in admin, and this service's own `RUNTIME_SECURITY_ADMIN_TOKEN` still
+  applies.
 
 ## Development
 
