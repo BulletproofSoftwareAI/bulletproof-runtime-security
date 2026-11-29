@@ -1,7 +1,7 @@
 # Standalone stack for bulletproof-runtime-security: the service alone, SQLite on a named volume.
 #
 #   cp .env.example .env        # then set RUNTIME_SECURITY_JWT_SECRET and RUNTIME_SECURITY_ADMIN_TOKEN (README)
-#   docker compose up -d --build --wait
+#   docker compose up -d --wait   # pulls the release image pinned below
 #   curl -s http://127.0.0.1:8093/health
 #
 # Settings come from .env. The two SQLite databases live on the "security-data" volume at
@@ -13,7 +13,8 @@
 
 services:
   runtime-security:
-    build: .
+    # The published release image, pinned by digest (built from this repo's release tag).
+    image: ghcr.io/bulletproofsoftware-ai/bulletproof-runtime-security:2.0.10@sha256:e11c9762c1d01882ce400d1b826d57bb04c3bdb6352164165d1ad9726a5e2f51
     env_file: .env
     environment:
       SQLITE_PATH: /security/runtime_security.sqlite
