@@ -53,6 +53,17 @@ def _finite_stats(*values: Any) -> bool:
     return all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)
 
 
+def _log_value(value: Any) -> str:
+    """Render a caller-supplied value for a log line: its repr, on one line.
+
+    ``agent_id`` and ``metric`` come straight from the request body. repr() quotes
+    a string and escapes its line breaks and other control characters; CR and LF
+    are escaped again explicitly so no value, whatever its type's __repr__, can end
+    the log line and forge a second one.
+    """
+    return repr(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 def record_sample(agent_id: str, metric: str, value: float) -> None:
     """Add a sample and update baseline when threshold reached.
 
@@ -84,10 +95,10 @@ def record_sample(agent_id: str, metric: str, value: float) -> None:
                 new_p95 = max(row["p95"], value) if n < 100 else row["p95"] * 0.99 + value * 0.01
             if not _finite_stats(new_mean, new_stddev, new_p95):
                 log.warning(
-                    "behavioral baseline for agent_id=%r metric=%r is invalid "
+                    "behavioral baseline for agent_id=%s metric=%s is invalid "
                     "(mean=%r stddev=%r p95=%r sample_count=%r); re-seeding it from this sample",
-                    agent_id,
-                    metric,
+                    _log_value(agent_id),
+                    _log_value(metric),
                     old_mean,
                     old_stddev,
                     row["p95"],
@@ -150,10 +161,10 @@ def evaluate_sample(
             # A z-score against an inf stddev is always 0: report no baseline
             # instead of a silent "no anomaly" (record_sample re-seeds the row).
             log.warning(
-                "behavioral baseline for agent_id=%r metric=%r is invalid (mean=%r stddev=%r); "
+                "behavioral baseline for agent_id=%s metric=%s is invalid (mean=%r stddev=%r); "
                 "not evaluating against it",
-                agent_id,
-                metric,
+                _log_value(agent_id),
+                _log_value(metric),
                 row["mean"],
                 row["stddev"],
             )
@@ -361,10 +372,10 @@ def list_baselines(agent_id: str | None = None) -> list[dict[str, Any]]:
         if not _finite_stats(item["mean"], item["stddev"], item["p95"]):
             # JSON has no Infinity: report the row as invalid instead of failing the list.
             log.warning(
-                "behavioral baseline for agent_id=%r metric=%r is invalid "
+                "behavioral baseline for agent_id=%s metric=%s is invalid "
                 "(mean=%r stddev=%r p95=%r); listed with null statistics",
-                item["agent_id"],
-                item["metric"],
+                _log_value(item["agent_id"]),
+                _log_value(item["metric"]),
                 item["mean"],
                 item["stddev"],
                 item["p95"],
