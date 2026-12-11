@@ -4,6 +4,41 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 2.0.11 — 2026-12-11 one-line log records; signed release image
+
+One code fix (log injection) and a new release pipeline. No dependency change and no
+configuration change.
+
+### Fixed
+
+- `behavioral_monitor`: the `agent_id` and `metric` values a caller sends are logged when a
+  stored baseline is invalid (record, evaluate, list). They now pass through `_log_value()`,
+  which escapes CR and LF after `repr`, so no value can end the log line and forge a second
+  entry. Ordinary values log as before. Resolves CodeQL `py/log-injection` alerts #1-#4 (#13).
+  `tests/test_log_injection.py` covers every logging path with `\n`, `\r\n` and `\r`.
+
+### Release
+
+- `.github/workflows/release.yml` publishes the image through the organisation's shared
+  tool-release workflow (#15): gitleaks over the released ref's history, a trivy scan (a
+  fixable HIGH or CRITICAL fails the release), a multi-platform push (linux/amd64,
+  linux/arm64), a keyless cosign signature and an SPDX SBOM attestation; the SBOM,
+  `image-digest.txt` and `SHA256SUMS` are attached to the GitHub release. From 2.0.11 the
+  image is `ghcr.io/bulletproofsoftwareai/bulletproof-runtime-security:<version>`. Verify it
+  with the `cosign verify` command in the BulletproofSoftwareAI/.github README
+  ("Reusable workflow: tool-release"), with
+  `--certificate-github-workflow-repository BulletproofSoftwareAI/bulletproof-runtime-security`.
+- `compose.yaml` pulls the published release image by digest instead of building it (#9).
+  In this release it still names the 2.0.10 image; the pin moves to the 2.0.11 digest once
+  that image is published.
+
+### CI and docs
+
+- CodeQL Action v3 → v4.39.3 (#14).
+- README and `docs/INSTALL.md` match the 2.0.10 code: two required settings, the dashboard
+  needs the admin token, the suite v1.0.0 section; `docs/audit-forwarder.md` names
+  governance's audit database path (#10, #11).
+
 ## 2.0.10 — 2026-11-28 standalone compose install
 
 No change to the service's code and no dependency change. A compose file for a standalone

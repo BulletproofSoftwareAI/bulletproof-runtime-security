@@ -50,7 +50,7 @@ jobs:
       contents: write   # attach the SBOM and checksums to the release
       packages: write   # push to GHCR
       id-token: write   # keyless cosign signature
-    uses: BulletproofSoftwareAI/.github/.github/workflows/tool-release.yml@be901a5b7bd06d8709684ee7a01068639f49599d # main
+    uses: BulletproofSoftwareAI/.github/.github/workflows/tool-release.yml@d5e08497bfdcd70a803bebf11c5813fdd7f4a44c # main
     with:
       image: bulletproof-runtime-security
       dockerfile: Dockerfile
