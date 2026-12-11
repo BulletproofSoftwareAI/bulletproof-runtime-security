@@ -2,7 +2,7 @@
 
 A machine-readable CycloneDX SBOM is committed alongside this file:
 [`bulletproof-runtime-security.cyclonedx.json`](bulletproof-runtime-security.cyclonedx.json).
-It was generated on 2026-10-29 (release 2.0.0; 2.0.1 to 2.0.10 change no dependency) with `cyclonedx-py` 7.3.1 from a clean
+It was generated on 2026-10-29 (release 2.0.0; 2.0.1 to 2.0.11 change no dependency) with `cyclonedx-py` 7.3.1 from a clean
 Python 3.12 virtual environment installed from the repository's
 [`requirements.txt`](../requirements.txt) only (no test dependencies) and reflects the
 **40** resolved components (direct + transitive, including the environment's own
