@@ -4,6 +4,19 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **`GET /health` speaks health/v1** (bulletproof-marketplace `contracts/health-v1.md`):
+  `contract`, `name`, `status` (`ok`/`degraded`/`down`) and `checks`: `store` (required),
+  `api_token` and `audit_forwarder` (optional; a failed forward is `degraded`, never `down`).
+  Still from in-memory state only (E-4). The older fields are kept.
+  `tests/test_health_v1.py` covers the contract's conformance list.
+
+### Changed
+- **`GET /health` answers 503 after the expiry worker hits a SQLite error**, until its next
+  run succeeds. It used to answer 200 regardless.
+
 ## 2.0.11 — 2026-12-11 one-line log records; signed release image
 
 One code fix (log injection) and a new release pipeline. No dependency change and no
