@@ -11,6 +11,7 @@ import hmac
 import json
 import math
 import os
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -25,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
-from . import __version__, audit, audit_forwarder, compliance, db
+from . import __version__, audit, audit_forwarder, compliance, db, health_v1
 from .audit_forwarder import ForwardResult
 from .components import (
     behavioral_monitor,
@@ -148,14 +149,22 @@ class ReviewRequest(BaseModel):
 
 # --- Background tasks ---
 
+# The last SQLite error class a background worker hit, for GET /health (cleared by the
+# worker's next success). /health itself never opens the database (E-4).
+_STORE_ERROR: dict[str, str | None] = {"error": None}
+
+
 async def _expiry_worker() -> None:
     while True:
         try:
             await asyncio.sleep(60)
             identity_lifecycle.expire_old_credentials()
+            _STORE_ERROR["error"] = None
         except asyncio.CancelledError:
             return
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, sqlite3.Error):
+                _STORE_ERROR["error"] = type(exc).__name__
             print(f"[expiry-worker] {exc}")
 
 
@@ -303,11 +312,31 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 # --- Health / dashboard ---
 
 @app.get("/health")
-async def health() -> dict[str, Any]:
-    return {
-        "status": "ok",
+async def health() -> JSONResponse:
+    """health/v1 (app/health_v1.py), from in-memory state only: no database access on the
+    health path (E-4). The store is required; the admin token and the audit forwarder are
+    optional. The older fields are kept."""
+    checks = []
+    if _STORE_ERROR["error"]:
+        checks.append(health_v1.check("store", "down", _STORE_ERROR["error"]))
+    else:
+        checks.append(health_v1.check("store", "ok", "no store error seen"))
+    checks.append(health_v1.check("api_token", "ok", "configured") if SECURITY_ADMIN_TOKEN else
+                  health_v1.check("api_token", "off", "not configured; API routes refuse every request"))
+    fwd = dict(audit_forwarder.STATUS)
+    if audit_forwarder.disabled_reason() is not None:
+        checks.append(health_v1.check("audit_forwarder", "off", "not configured"))
+    elif fwd.get("last_error") and (not fwd.get("last_success_at")
+                                    or str(fwd.get("last_error_at") or "") > str(fwd["last_success_at"])):
+        checks.append(health_v1.check("audit_forwarder", "degraded",
+                                      f"last forward failed; {int(fwd.get('pending_last_batch') or 0)} pending"))
+    elif fwd.get("last_success_at"):
+        checks.append(health_v1.check("audit_forwarder", "ok",
+                                      f"last forward ok; {int(fwd.get('pending_last_batch') or 0)} pending"))
+    else:
+        checks.append(health_v1.check("audit_forwarder", "ok", "no forward yet"))
+    body, code = health_v1.document("runtime-security", __version__, checks, extra={
         "service": "runtime-security",
-        "version": __version__,
         "components": [
             "behavioral_monitor",
             "identity_lifecycle",
@@ -318,8 +347,9 @@ async def health() -> dict[str, Any]:
         ],
         "autonomy": Config.GUARDIAN_AUTONOMY,
         # In-memory only (E-4); no database access on the health path.
-        "audit_forwarder": dict(audit_forwarder.STATUS),
-    }
+        "audit_forwarder": fwd,
+    })
+    return JSONResponse(body, status_code=code, headers=health_v1.HEADERS)
 
 
 @app.get("/", response_class=HTMLResponse)

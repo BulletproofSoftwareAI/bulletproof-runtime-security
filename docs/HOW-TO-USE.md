@@ -67,7 +67,7 @@ JSON.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/health` | Liveness + component list + current autonomy level. |
+| `GET` | `/health` | Public health in the suite's [health/v1](https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/contracts/health-v1.md) shape: `contract`, `name`, `version`, `status` (`ok`/`degraded`/`down`) and `checks`: `store` (required; `down` and HTTP 503 after a background SQLite error, until the worker's next success), `api_token` (`off` while `RUNTIME_SECURITY_ADMIN_TOKEN` is unset, so every other route answers 503) and `audit_forwarder` (`off` unless configured, `degraded` after a failed forward). From in-memory state only. The older component list, autonomy level and `audit_forwarder` block are kept. |
 | `GET` | `/` | HTML dashboard (polls `/api/security/dashboard` every 30 s). |
 | `GET` | `/api/security/dashboard` | Aggregated dashboard JSON (active sessions, recent threats, quarantine, guardian actions, autonomy, `refresh_interval_sec` from `DASHBOARD_REFRESH_SEC`, which the bundled page does not use). |
 | `WS` | `/api/security/ws` | Authenticated connection only: the server sends no messages in this release (no push). The dashboard reloads the page if it drops. |
