@@ -4,7 +4,7 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.0.12 — 2026-12-19 health/v1
 
 ### Added
 - **`GET /health` speaks health/v1** (bulletproof-marketplace `contracts/health-v1.md`):
@@ -16,6 +16,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 - **`GET /health` answers 503 after the expiry worker hits a SQLite error**, until its next
   run succeeds. It used to answer 200 regardless.
+- `compose.yaml` pulls the released 2.0.11 image by digest. The 2.0.12 digest exists only
+  once this release is published; a later change on `main` moves the pin.
+- CI skips builds and tests for pull requests that change only docs or media; the README
+  infographic is regenerated.
 
 ## 2.0.11 — 2026-12-11 one-line log records; signed release image
 
