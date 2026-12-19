@@ -4,20 +4,34 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## 2.0.12 — 2026-12-19 health/v1
+## 2.1.0 — 2026-12-19 health/v1
+
+No dependency change. Minor, because `GET /health` gains the health/v1 fields.
 
 ### Added
 - **`GET /health` speaks health/v1** (bulletproof-marketplace `contracts/health-v1.md`):
-  `contract`, `name`, `status` (`ok`/`degraded`/`down`) and `checks`: `store` (required),
-  `api_token` and `audit_forwarder` (optional; a failed forward is `degraded`, never `down`).
-  Still from in-memory state only (E-4). The older fields are kept.
-  `tests/test_health_v1.py` covers the contract's conformance list.
+  new fields `contract`, `name` and `checks`: `store` (required), `api_token` and
+  `audit_forwarder` (optional; a failed forward is `degraded`, never `down`). Still from
+  in-memory state only (E-4). `tests/test_health_v1.py` covers the contract's conformance
+  list. The answer carries `Cache-Control: no-store`.
+- The unauthenticated `/health` now says whether the admin token is set (`api_token`:
+  `ok` "configured" or `off` "not configured; API routes refuse every request"), as
+  health/v1 asks. It never shows the token. Without a token the API refuses every request,
+  as before.
 
 ### Changed
+- **`status` in `GET /health` now follows health/v1.** Up to 2.0.11 it was always `"ok"`.
+  It is now `"degraded"` (HTTP 200) when the last audit forward failed, and `"down"` with
+  **HTTP 503** when the store is unusable. A monitor that checks `status == "ok"` will
+  alert in those states. The other older fields are kept unchanged.
 - **`GET /health` answers 503 after the expiry worker hits a SQLite error**, until its next
-  run succeeds. It used to answer 200 regardless.
-- `compose.yaml` pulls the released 2.0.11 image by digest. The 2.0.12 digest exists only
-  once this release is published; a later change on `main` moves the pin.
+  run succeeds (about 60 s). It used to answer 200 regardless. Treat `/health` as a
+  readiness check: a liveness probe on it can restart an instance during a transient
+  `database is locked`.
+- `compose.yaml` pulls the released 2.0.11 image by digest from
+  `ghcr.io/bulletproofsoftwareai/` (the organisation's GHCR namespace; the 2.0.10 pin named
+  `bulletproofsoftware-ai`). The 2.1.0 digest exists only once this release is published, so
+  compose from this tag runs 2.0.11 until a later change on `main` moves the pin.
 - CI skips builds and tests for pull requests that change only docs or media; the README
   infographic is regenerated.
 
