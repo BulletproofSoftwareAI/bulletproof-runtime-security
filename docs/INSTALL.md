@@ -100,7 +100,7 @@ host directory you mount at `/security` before starting the new image. See
 
 ```bash
 curl -s http://localhost:8093/health
-# {"status":"ok","service":"runtime-security","version":"…","components":[...],"autonomy":"advisory","audit_forwarder":{...}}
+# {"contract":"health/v1","name":"runtime-security","version":"…","status":"ok","checks":[...],"service":"runtime-security","components":[...],"autonomy":"advisory","audit_forwarder":{...}}
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8093/api/security/sessions
 # 401  (no token: refused)
 curl -s -H "Authorization: Bearer $RUNTIME_SECURITY_ADMIN_TOKEN" http://localhost:8093/api/security/sessions
