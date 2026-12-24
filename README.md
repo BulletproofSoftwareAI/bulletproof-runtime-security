@@ -43,13 +43,13 @@ and a browser does not send it by itself: put the dashboard behind a reverse pro
 cp .env.example .env
 sed -i.bak -e "s/^RUNTIME_SECURITY_JWT_SECRET=.*/RUNTIME_SECURITY_JWT_SECRET=$(openssl rand -hex 32)/" \
            -e "s/^RUNTIME_SECURITY_ADMIN_TOKEN=.*/RUNTIME_SECURITY_ADMIN_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
-docker compose up -d --wait   # pulls the published 2.0.11 image (pinned by digest in compose.yaml)
+docker compose up -d --wait   # pulls the published 2.1.0 image (pinned by digest in compose.yaml)
 curl -s http://127.0.0.1:8093/health
 TOKEN=$(sed -n 's/^RUNTIME_SECURITY_ADMIN_TOKEN=//p' .env)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8093/api/security/dashboard
 ```
 
-[`compose.yaml`](compose.yaml) pulls the published 2.0.11 image, one release behind 2.1.0 (pinned by digest; non-root uid 10001),
+[`compose.yaml`](compose.yaml) pulls the published 2.1.0 image (pinned by digest; non-root uid 10001),
 reads `.env`, keeps both
 SQLite databases on the named volume `security-data` (mounted at `/security`; these paths win
 over `SQLITE_PATH` / `AUDIT_DB_PATH` in `.env`) and publishes `127.0.0.1:8093`
