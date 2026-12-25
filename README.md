@@ -159,7 +159,7 @@ released 2026-11-28, records:
   applies.
 
 Later suite releases: v1.0.1 to v1.0.6 pin `v2.0.10`; the suite's `main` pins `v2.1.0` for
-suite v1.0.7 (in preparation).
+suite v1.0.7.
 
 ## Development
 
