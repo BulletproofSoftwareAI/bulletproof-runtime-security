@@ -158,8 +158,8 @@ released 2026-11-28, records:
   only for a signed-in admin, and this service's own `RUNTIME_SECURITY_ADMIN_TOKEN` still
   applies.
 
-Later suite releases: v1.0.1 to v1.0.6 pin `v2.0.10`; the suite's `main` pins `v2.1.0` for
-suite v1.0.7.
+Later suite releases: v1.0.1 to v1.0.6 pin `v2.0.10`; v1.0.7 and
+[v1.0.8](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.8) pin `v2.1.0`.
 
 ## Development
 
