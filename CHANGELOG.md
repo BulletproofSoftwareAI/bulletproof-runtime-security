@@ -4,6 +4,12 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **New overview picture, briefing and slide deck.** They describe 2.1.0 (before: 2.0.9). The video is still the one for 2.0.9.
+
 ## 2.1.0 — 2026-12-19 health/v1
 
 No dependency change. Minor, because `GET /health` gains the health/v1 fields.

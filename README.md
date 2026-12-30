@@ -193,12 +193,12 @@ migration you must do when upgrading are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Media
 
-A NotebookLM-generated overview lives in [`media/`](media/): a narrated
-[explainer video](media/system-overview.mp4), a
-[briefing document](media/system-overview.md), and a
-[slide deck](media/bulletproof-runtime-security-deck.pdf). The overview infographic is
-[`docs/media/infographic.png`](docs/media/infographic.png) (shown above). The set describes 2.0.9 as
-shipped in Bulletproof suite v1.0.0 (2026-11-28); `docs/` describes the current release.
+An overview lives in [`media/`](media/): a
+[briefing document](media/system-overview.md), a
+[slide deck](media/bulletproof-runtime-security-deck.pdf) and a narrated
+[explainer video](media/system-overview.mp4). The overview infographic is
+[`docs/media/infographic.png`](docs/media/infographic.png) (shown above). They describe 2.1.0;
+the video is still the one for 2.0.9. `docs/` describes the current release.
 
 ## License
 
