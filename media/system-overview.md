@@ -6,7 +6,7 @@ part.
 ## What it does
 
 bulletproof-runtime-security is one service on port 8093. AI agents, or a gateway in front of them, tell it what
-they do. It checks what they report, records it, and can suspend or end an agent's session.
+they do. It checks what they report, records what it finds, and can suspend or end an agent's session.
 
 It only knows what callers send. An agent that reports nothing is not seen.
 
@@ -21,7 +21,7 @@ It only knows what callers send. An agent that reports nothing is not seen.
 | Memory | Checks a memory write before it is kept. A suspicious one is held for review or rejected. |
 | Coordination | Records teamwork and tool-use scores that callers send, and flags low ones. |
 | Guardian | Decides what follows from a finding. |
-| Audit trail | Records every event, for replay and for SOC 2 reports. |
+| Audit trail | Records findings, guardian decisions and credential changes, for replay and for SOC 2 reports. Normal reports are not in it. |
 
 ## What the guardian may do
 
