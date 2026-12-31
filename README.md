@@ -15,11 +15,11 @@ agent that can act at an advisory, semi-autonomous, or fully-autonomous level.
 | Component | Role |
 |-----------|------|
 | **Identity lifecycle** | Issues + revokes short-lived agent credentials (TTL 1-720 h, immediate revocation) |
-| **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts |
+| **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts that are not on your list |
 | **Threat detection** | Records prompt-injection (signature), memory-poisoning and privilege-escalation threats |
 | **Memory integrity** | Verifies memory writes; quarantines/rejects anomalous ones |
 | **Guardian agent** | Acts per configured autonomy: advisory, semi-autonomous, or fully-autonomous |
-| **Coordination scorer** | Scores multi-agent coordination for isolation/review thresholds |
+| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones |
 | **Audit** | Append-only forensic audit trail (kept until you delete it; no automatic pruning) |
 
 ## Run it

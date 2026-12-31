@@ -16,10 +16,10 @@ It only knows what callers send. An agent that reports nothing is not seen.
 |---|---|
 | Identity | Issues a credential to an agent for 1 to 720 hours, with a list of what it may use. Revoking works at once. |
 | Behavior | Learns what is normal for each agent and measure, and reports values far from it. |
-| Outbound traffic | Reports a host that is not on your list, and a sudden rise in the amount sent. |
+| Outbound traffic | Reports a new host that is not on your list, and a sudden rise in the amount sent. |
 | Threats | Looks for known prompt-injection patterns in a text. |
 | Memory | Checks a memory write before it is kept. A suspicious one is held for review or rejected. |
-| Coordination | Scores how agents work together and how well they use tools. |
+| Coordination | Records teamwork and tool-use scores that callers send, and flags low ones. |
 | Guardian | Decides what follows from a finding. |
 | Audit trail | Records every event, for replay and for SOC 2 reports. |
 
@@ -51,8 +51,9 @@ audit forward failed, or `down` with HTTP 503 when its store cannot be used. It 
 
 ## Audit trail
 
-Events are kept in SQLite until you delete them. Nothing is removed automatically. A SOC 2 report for a period maps
-events to CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3 and CC9.1.
+Events are kept in SQLite until you delete them. Nothing is removed automatically. A SOC 2 report for a period lists
+the controls CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3 and CC9.1 and counts the events. It does not say which event belongs
+to which control.
 
 The local copy is not tamper-evident. To keep events in a store you protect, set
 `GOVERNANCE_AUDIT_INGEST_URL` and `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET`. The service then sends them signed, and
