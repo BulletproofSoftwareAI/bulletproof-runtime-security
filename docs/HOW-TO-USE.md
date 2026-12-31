@@ -156,9 +156,9 @@ had none, or whose state change was refused, is listed as `not_executed:<action>
 | `POST` | `/api/security/compliance/soc2` | Generate a SOC 2 Type II evidence report. Query: `period_start`, `period_end`, each either `YYYY-MM-DD` or a date and time with `Z` or a `±HH:MM` offset (minutes `00`-`59`; `+05:60` is a 400), like `2026-11-30T12:00:00+00:00` (converted to UTC). A date-only start begins at 00:00 UTC and a date-only end covers that whole UTC day. Any other form (surrounding whitespace, no offset, a space instead of `T`), or a start after the end, is a 400 and no report is written. `fmt` (`json`\|`txt`), `operator_id`. Reports are not signed (`signed` is 0). |
 | `GET` | `/api/security/compliance/reports` | List generated compliance reports. |
 
-The SOC 2 report summarizes forensic events, guardian actions, and threats for
-the period and maps to controls `CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3,
-CC9.1`.
+The SOC 2 report counts forensic events, guardian actions, and threats for the
+period and lists the controls `CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3, CC9.1`.
+It does not link single events to controls.
 
 ---
 
