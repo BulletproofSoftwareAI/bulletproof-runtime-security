@@ -15,11 +15,11 @@ agent that can act at an advisory, semi-autonomous, or fully-autonomous level.
 | Component | Role |
 |-----------|------|
 | **Identity lifecycle** | Issues + revokes short-lived agent credentials (TTL 1-720 h, immediate revocation) |
-| **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts |
+| **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts that are not on your list |
 | **Threat detection** | Records prompt-injection (signature), memory-poisoning and privilege-escalation threats |
 | **Memory integrity** | Verifies memory writes; quarantines/rejects anomalous ones |
 | **Guardian agent** | Acts per configured autonomy: advisory, semi-autonomous, or fully-autonomous |
-| **Coordination scorer** | Scores multi-agent coordination for isolation/review thresholds |
+| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones |
 | **Audit** | Append-only forensic audit trail (kept until you delete it; no automatic pruning) |
 
 ## Run it
@@ -192,12 +192,12 @@ migration you must do when upgrading are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Media
 
-A NotebookLM-generated overview lives in [`media/`](media/): a narrated
-[explainer video](media/system-overview.mp4), a
-[briefing document](media/system-overview.md), and a
-[slide deck](media/bulletproof-runtime-security-deck.pdf). The overview infographic is
-[`docs/media/infographic.png`](docs/media/infographic.png) (shown above). The set describes 2.0.9 as
-shipped in Bulletproof suite v1.0.0 (2026-11-28); `docs/` describes the current release.
+An overview lives in [`media/`](media/): a
+[briefing document](media/system-overview.md), a
+[slide deck](media/bulletproof-runtime-security-deck.pdf) and a narrated
+[explainer video](media/system-overview.mp4). The overview infographic is
+[`docs/media/infographic.png`](docs/media/infographic.png) (shown above). They describe 2.1.0;
+the video is still the one for 2.0.9. `docs/` describes the current release.
 
 ## License
 
