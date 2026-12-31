@@ -72,7 +72,7 @@ Ports follow the suite's shared table:
 (runtime-security owns 8093).
 
 The service only records what callers send it: agents (or a gateway in front of them) call its
-API, and in the suite the event router's bridge daemon is one such feeder. See
+API. The event router's bridge daemon can be one such feeder; the suite does not run it. See
 [docs/HOW-TO-USE.md](docs/HOW-TO-USE.md).
 
 ## Configuration
@@ -136,16 +136,15 @@ These were described in earlier docs but do not exist in this release:
 
 [bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) runs
 the Bulletproof tools as one Docker Compose stack.
-[Bulletproof suite v1.0.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.0),
-released 2026-11-28, records:
+[Bulletproof suite v1.1.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.1.0)
+records:
 
-- **Pinned release.** `components.lock` pins this repo at tag `v2.0.9`, commit
-  `afe807854d8e34e25d43c0369c89c2ca960ef9c8`, for the `python-services` image.
-  `v2.0.10` is not in that release.
+- **Pinned release.** `components.lock` pins this repo at tag `v2.1.0`, commit
+  `ae6be88fe10db6e5daa15f6042e73d3ffe97054e`, for the `python-services` image.
 - **How it is built there.** `build/components/runtime-security.sh` installs the app under
   `/opt/bp/runtime-security` in a venv filled from a hash-pinned requirements file, on the
   image's Python 3.14. `build/components/runtime-security.overrides` changes three of
-  v2.0.9's pins to releases with Python 3.14 wheels (`pydantic` 2.14.1, `pyyaml` 6.0.3,
+  v2.1.0's pins to releases with Python 3.14 wheels (`pydantic` 2.14.1, `pyyaml` 6.0.3,
   `numpy` 2.5.4) and leaves out `qdrant-client`, which `requirements.txt` pins but `app/`
   never imports. The build stops if the app's code names a module that was left out.
 - **How it runs there.** It has its own container, `bulletproofsoftware-runtime-security`
@@ -158,7 +157,7 @@ released 2026-11-28, records:
   only for a signed-in admin, and this service's own `RUNTIME_SECURITY_ADMIN_TOKEN` still
   applies.
 
-Later suite releases: v1.0.1 to v1.0.6 pin `v2.0.10`; v1.0.7 and
+Earlier suite releases: v1.0.0 pins `v2.0.9`, v1.0.1 to v1.0.6 pin `v2.0.10`; v1.0.7 and
 [v1.0.8](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.8) pin `v2.1.0`.
 
 ## Development
