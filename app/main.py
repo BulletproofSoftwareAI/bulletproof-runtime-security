@@ -54,11 +54,29 @@ def _refuse_bool(value: Any) -> Any:
 JsonInt = Annotated[int, BeforeValidator(_refuse_bool)]
 
 
+#: Arrays and objects inside one another. FastAPI's JSON encoder recurses once per level
+#: and fails near 990, so what is stored or answered stays well below that.
+MAX_JSON_DEPTH = 500
+
+
+def _too_deep(value: Any) -> bool:
+    # Walked with a stack, not recursion, so nesting depth cannot exhaust it.
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if depth > MAX_JSON_DEPTH:
+                return True
+            stack.extend((v, depth + 1) for v in (item.values() if isinstance(item, dict) else item))
+    return False
+
+
 def _refuse_non_finite(value: Any) -> Any:
     # Free-form JSON. Python's JSON parser reads NaN, Infinity and 1e400 as
     # non-finite floats: one nested anywhere in a session scope was stored as a
     # bare NaN literal, and every later read of the sessions answered 500.
-    # Walked with a stack, not recursion, so nesting depth cannot exhaust it.
+    if _too_deep(value):
+        raise ValueError(f"must not be nested more than {MAX_JSON_DEPTH} levels deep")
     stack = [value]
     while stack:
         item = stack.pop()
@@ -71,7 +89,7 @@ def _refuse_non_finite(value: Any) -> Any:
     return value
 
 
-#: A free-form JSON object that refuses non-finite numbers at any depth.
+#: A free-form JSON object that refuses non-finite numbers at any depth, and too much depth.
 FiniteJsonObject = Annotated[dict[str, Any], AfterValidator(_refuse_non_finite)]
 
 
@@ -249,10 +267,13 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     # FastAPI's default handler echoes each refused input. Python's JSON parser
     # reads NaN, Infinity and 1e400 as non-finite floats, which JSONResponse
     # cannot render, so a non-finite value in any field the model refused
-    # answered 500 instead of 422. Same body shape, every input renderable.
-    return JSONResponse(
-        status_code=422, content={"detail": _finite_json(jsonable_encoder(exc.errors()))}
-    )
+    # answered 500 instead of 422. An input nested too deep for the encoder did the
+    # same, so it is not repeated. Same body shape, every input renderable.
+    errors = [
+        {**e, "input": "(nested too deep to repeat)"} if _too_deep(e.get("input")) else e
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": _finite_json(jsonable_encoder(errors))})
 
 # Credential-like query parameters never reach uvicorn's access/handshake logs.
 install_log_redaction()

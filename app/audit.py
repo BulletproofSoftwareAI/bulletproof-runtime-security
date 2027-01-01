@@ -26,6 +26,10 @@ from .db import connect, transaction
 # at most this many isolated events are quarantined (delivered=2) per retry cycle.
 MAX_QUARANTINE_PER_CYCLE = 10
 
+# With the forwarder off: the rowid up to which the retry worker has mirrored the pending
+# rows. In memory only, so each start of the service goes through all of them once.
+_MIRRORED = {"rowid": 0}
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -157,6 +161,32 @@ def _mirror_local(rows: list[dict[str, Any]]) -> None:
         gov_conn.commit()
 
 
+def _mirror_pending(limit: int) -> None:
+    """Mirror every pending row added since the last call, ``limit`` rows per commit.
+
+    Goes on after the last row it mirrored. A failure is raised and leaves the position,
+    so the next call begins with the rows that failed.
+    """
+    with closing(connect()) as conn:
+        newest = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM forensic_events").fetchone()[0]
+        if newest < _MIRRORED["rowid"]:  # rows were deleted, so SQLite gives their numbers out again
+            _MIRRORED["rowid"] = 0
+        while True:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT rowid AS position, event_id, event_type, timestamp, agent_id, session_id,"
+                    " severity, payload_json FROM forensic_events"
+                    " WHERE delivered = 0 AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+                    (_MIRRORED["rowid"], newest, limit),
+                ).fetchall()
+            ]
+            if not rows:
+                return
+            _mirror_local(rows)
+            _MIRRORED["rowid"] = rows[-1]["position"]
+
+
 def _record_error(error: str) -> None:
     audit_forwarder.STATUS.update({"last_error": error, "last_error_at": _now_iso()})
 
@@ -244,7 +274,10 @@ def retry_undelivered(batch_size: int | None = None) -> ForwardResult:
         return ForwardResult(attempted=0, delivered=0, rejected=0, failed=False, error=None)
 
     try:
-        _mirror_local(rows)
+        if enabled:
+            _mirror_local(rows)
+        else:  # nothing leaves the outbox, so the oldest batch is the same one every time
+            _mirror_pending(limit)
     except Exception as exc:  # noqa: BLE001 — the local mirror must not stop forwarding
         print(f"[audit-mirror] local mirror failed: {type(exc).__name__}")
 

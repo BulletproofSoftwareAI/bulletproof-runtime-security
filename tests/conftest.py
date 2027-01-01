@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from app import audit_forwarder, db
+from app import audit, audit_forwarder, db
 from app.config import Config
 
 TEST_SECRET = "obs-test-vector-secret"
@@ -68,6 +68,7 @@ def rs_env(tmp_path, monkeypatch):
         Config, "AUDIT_INGEST_URL", f"http://127.0.0.1:{_closed_port()}{INGEST_PATH}"
     )
     monkeypatch.setattr(Config, "AUDIT_FORWARD_TIMEOUT_SEC", 3.0)
+    monkeypatch.setitem(audit._MIRRORED, "rowid", 0)
     db.init()
     _reset_status()
     yield tmp_path

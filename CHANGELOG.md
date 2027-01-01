@@ -9,6 +9,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **New overview picture, briefing and slide deck.** They describe 2.1.0 (before: 2.0.9). The video is still the one for 2.0.9.
+- **A session `scope` may be nested at most 500 levels deep** (arrays or objects inside one another); a deeper one answers 422. Up to now a
+  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions while that session was active.
+
+### Fixed
+
+- **A refused body nested very deep answers 422, not 500.** The answer does not repeat an input nested more than 500 levels deep.
+- **With the audit forwarder off, a failed write to the audit-bus mirror is repeated for every event**, not only for the oldest
+  `AUDIT_FORWARD_BATCH` pending ones. After a start the retry worker goes through all pending events once.
+
+### Removed
+
+- **The unfinished DOI disclosure report** (`compliance.generate_doi_report`). No route called it, and it read tables this service does not
+  have, so it could only fail. The SOC 2 report is unchanged.
 
 ## 2.1.0 — 2026-12-19 health/v1
 
