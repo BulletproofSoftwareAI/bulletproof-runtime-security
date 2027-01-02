@@ -42,7 +42,8 @@ You choose one of three levels with `GUARDIAN_AUTONOMY`. A wrong value stops the
 
 Every route except `/health` needs the admin token from `RUNTIME_SECURITY_ADMIN_TOKEN`. Without one on the server, those
 routes answer 503. A missing or wrong token gets 401. Tokens in a query string are not accepted, because they
-would be written to logs. The dashboard at `/` needs the token too: put it behind a reverse proxy that adds it.
+would be written to logs. A person opens the dashboard at `/`, enters the
+token in a form and stays signed in for up to 12 hours. There are no personal accounts.
 
 ## Health
 

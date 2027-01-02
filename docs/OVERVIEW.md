@@ -10,7 +10,8 @@ level.
 
 The service listens on port **8093** and exposes a JSON API under
 `/api/security/*`, an authenticated WebSocket (`/api/security/ws`; it sends no messages
-in this release), and an HTML dashboard at `/` that polls the JSON API every 30 s.
+in this release), and an HTML dashboard at `/` that polls the JSON API every 30 s
+(a browser signs in with the admin token).
 
 ## Components
 

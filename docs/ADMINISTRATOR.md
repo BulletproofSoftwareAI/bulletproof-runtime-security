@@ -9,6 +9,7 @@ env-driven (see `app/config.py` and [`.env.example`](../.env.example)).
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `RUNTIME_SECURITY_ADMIN_TOKEN` | *(empty)* | **Required.** Admin token for the control API. Unset → every route except `/health` returns 503 (fail closed); wrong/missing → 401. See [How to use → Authentication](HOW-TO-USE.md#authentication). Generate with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `BROWSER_SIGNIN` | `1` | `0` switches the [sign-in with a browser](HOW-TO-USE.md#sign-in-with-a-browser) off. |
 | `GOVERNANCE_AUDIT_INGEST_URL` | *(empty — off)* | Optional HTTP audit forwarder target, e.g. `http://127.0.0.1:8127/v1/audit/events`. Forwarding runs only when this **and** `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET` are set. Details and the remaining `GOVERNANCE_AUDIT_INGEST_*` / `AUDIT_FORWARD_*` variables: [audit-forwarder.md](audit-forwarder.md). |
 | `RUNTIME_SECURITY_JWT_SECRET` | *(empty)* | **Required to issue credentials.** Signs session JWTs (HS256). If empty, `POST /api/security/sessions` returns 503. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"`. |
 | `RUNTIME_SECURITY_JWT_ISSUER` | `runtime-security` | `iss` claim of the issued tokens. |
