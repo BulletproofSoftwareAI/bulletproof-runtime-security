@@ -5,7 +5,8 @@ token, sent once, opens a session that a cookie names. A session opens exactly w
 opens, and nothing else about the header check changes.
 
 The class below is the same in bulletproof-event-router, bulletproof-runtime-security and
-bulletproof-docs-portal. Change it in all three.
+bulletproof-docs-portal (in its app.py). Change it in all three. One difference: docs-portal has
+no WebSocket, so its copy leaves out the last part, socket_ok and hold.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ class BrowserSignin:
     MAX_SESSIONS = 200
     MAX_FAILURES = 5          # wrong tokens from one address within FAILURE_WINDOW
     FAILURE_WINDOW = 300
-    MAX_ADDRESSES = 1024      # when the table is full, a new address is refused
+    MAX_ADDRESSES = 1024      # when the table is full, the oldest entry goes
     MAX_BODY = 8192
     SOCKET_CHECK_SECONDS = 5  # an open WebSocket ends at most this long after its session
 
@@ -107,8 +108,6 @@ class BrowserSignin:
         times = self._failures.get(address, [])
         if len(times) >= self.MAX_FAILURES:
             return int(times[0] + self.FAILURE_WINDOW - now) + 1
-        if address not in self._failures and len(self._failures) >= self.MAX_ADDRESSES:
-            return self.FAILURE_WINDOW
         return 0
 
     # --- answers ---
@@ -165,6 +164,9 @@ input, button {{ font: inherit; width: 100%; box-sizing: border-box; padding: .5
         except ValueError:
             presented = b""
         if not presented or not hmac.compare_digest(self._digest(presented), self._digest(expected)):
+            # A full table must not lock out an address without failures of its own.
+            if address not in self._failures and len(self._failures) >= self.MAX_ADDRESSES:
+                del self._failures[next(iter(self._failures))]  # the oldest
             self._failures.setdefault(address, []).append(time.time())
             return self._form(401, "That token is not right.")
         now = time.time()

@@ -152,13 +152,15 @@ def test_wrong_tokens_are_limited_per_address_and_headers_are_not(tool):
         assert sign_in(c).status_code == 303
 
 
-def test_a_full_address_table_refuses_new_addresses(tool, monkeypatch):
+def test_a_full_address_table_stays_bounded_and_locks_nobody_out(tool, monkeypatch):
     module, app = tool
-    monkeypatch.setattr(module.SIGNIN, "MAX_ADDRESSES", 1)
-    with browser(app) as c:
-        assert sign_in(c, WRONG).status_code == 401
-    with browser(app, client=("192.0.2.2", 50000)) as c:
-        assert sign_in(c).status_code == 429
+    monkeypatch.setattr(module.SIGNIN, "MAX_ADDRESSES", 3)
+    for n in range(1, 6):
+        with browser(app, client=(f"192.0.2.{n}", 50000)) as c:
+            assert sign_in(c, WRONG).status_code == 401
+    assert list(module.SIGNIN._failures) == ["192.0.2.3", "192.0.2.4", "192.0.2.5"]  # the oldest went
+    with browser(app, client=("192.0.2.9", 50000)) as c:
+        assert sign_in(c).status_code == 303
 
 
 def test_a_session_ends_when_the_token_changes_or_its_time_is_up(tool, monkeypatch):
