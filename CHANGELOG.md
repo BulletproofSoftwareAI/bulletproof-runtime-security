@@ -14,7 +14,8 @@ rate of tool calls is recorded as a threat. Header and API access is unchanged. 
 ### Upgrade
 
 - **By itself, at the first start:** the sign-in form and tool-abuse detection are on. Retention is off, so nothing is deleted. The
-  database gets one new, empty table, `forensic_acknowledged`; the existing tables do not change.
+  database gets one new, empty table, `forensic_acknowledged`; the existing tables do not change. It gains one small row for each event
+  the audit receiver accepts in full, also while retention is off.
 - **An old `FORENSIC_RETENTION_DAYS` line has no effect.** The settings file of 1.0.0 set it to 90, but no version ever deleted anything
   because of it, and this one does not either. If it is still set, the service prints a warning at start; remove the line.
 - **To do, for a Compose install:** run this in the folder of your `compose.yaml` (on macOS, write `shasum -a 256` for `sha256sum`). It
@@ -73,7 +74,8 @@ For an install from source: `git checkout v2.2.0`, then restart the service or b
   pending and rejected ones, and those the receiver did not get in full, such as details over 16384 bytes, of which it gets only hash and
   size. While the audit forwarder is off nothing is deleted, and the service says so at start. To switch it off, set `0` or remove the
   variable and restart. A value that is not a whole number from 0 to 36500 stops the service at start.
-  Each run that deleted something records a `forensic.retention.pruned` event.
+  Each run that deleted something records a `forensic.retention.pruned` event. The table does not say which receiver accepted an event: before
+  you switch to another receiver, read docs/ADMINISTRATOR.md, "Retention".
 - **A coordination alarm can isolate the sessions the caller names.** `POST /api/security/coordination/css` takes optional `session_a` and
   `session_b`, `.../tue` an optional `session_id`. Under `fully_autonomous`, a score below `CSS_ISOLATION_THRESHOLD` suspends the sessions
   given, the same suspension as for any other critical threat. A session that was not issued to the named agent answers 400 and nothing is

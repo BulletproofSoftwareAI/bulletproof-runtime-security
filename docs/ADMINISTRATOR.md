@@ -155,6 +155,12 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
   that a receiver has them: 1.0.0 set it without sending anything. This also applies to events
   that 2.2.0 delivers after you went back to it. An event that was still pending at the upgrade
   counts like a new one once 2.3.0 has delivered it.
+- **The record does not say which receiver accepted an event.** After a switch to another receiver,
+  retention also deletes events that only the old one has; they are not sent again. If you still
+  need them, set `FORENSIC_DELETE_AFTER_DAYS=0` and restart before you switch, and turn retention on
+  again only when the old receiver's events are copied or no longer needed. To keep them here for
+  good instead, stop the service before the switch and run `DELETE FROM forensic_acknowledged;` on
+  `SQLITE_PATH`: retention then never deletes the events accepted so far.
 - **Events that were sent shortened are never deleted either.** When the details of an
   event exceed 16384 bytes, the receiver gets only their hash and size, so the full text
   exists only here. The same goes for details with a number that is not finite, which is sent as
@@ -173,7 +179,9 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 - SQLite reuses the space of deleted rows but does not make the file smaller. Run
   `VACUUM` with the service stopped for that.
 - Other tables (threats, guardian actions, scores, outbound observations, memory checks,
-  sessions) are not covered and keep growing.
+  sessions) are not covered and keep growing. `forensic_acknowledged` gains one small row for each
+  event accepted in full, also while the setting is `0`; the row goes when retention deletes the
+  event.
 
 ## Operational tasks
 
@@ -221,19 +229,25 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 
   ```sql
   ATTACH '/security/audit_bus.sqlite' AS mirror;  -- your AUDIT_DB_PATH
-  DELETE FROM forensic_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
-    AND event_id IN (SELECT event_id FROM forensic_acknowledged);
-  DELETE FROM mirror.audit_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
-    AND event_id NOT IN (SELECT event_id FROM main.forensic_events);
-  DELETE FROM forensic_acknowledged
-    WHERE event_id NOT IN (SELECT event_id FROM main.forensic_events);
+  CREATE TEMP TABLE to_delete AS SELECT event_id FROM main.forensic_events
+    WHERE
+    delivered = 1 AND event_id IN (SELECT event_id FROM main.forensic_acknowledged) AND
+    timestamp < '2026-01-01T00:00:00+00:00';
+  SELECT count(*) FROM to_delete;  -- so many events go
+  DELETE FROM mirror.audit_events WHERE event_id IN (SELECT event_id FROM to_delete);
+  DELETE FROM main.forensic_events WHERE event_id IN (SELECT event_id FROM to_delete);
+  DELETE FROM main.forensic_acknowledged WHERE event_id IN (SELECT event_id FROM to_delete);
   ```
 
-  This deletes the same events as retention: those the receiver has accepted in full from 2.3.0
-  or later. Without the condition on `forensic_acknowledged` it deletes **every** event before the
-  limit, including all those from before 2.3.0, pending and rejected ones, and the only full copy of
-  those sent shortened. Leave it out only if you have exported them or can do without them; without
-  the forwarder there is no other way, because no event is ever listed there.
+  This selects events by the same rule as retention: accepted in full by the receiver, from 2.3.0
+  or later. Without the line `delivered = 1 AND ...` it selects **every** event in
+  `forensic_events` before the limit, including all those from before 2.3.0, pending and rejected
+  ones, and the only full copy of those sent shortened. Leave that line out only if you have
+  exported them or can do without them; if you never used the forwarder there is no other way,
+  because no event is listed in `forensic_acknowledged`.
+
+  Neither these commands nor retention delete an event that only the mirror has. After
+  `SQLITE_PATH` was lost, recreated or restored from an older backup, that may be the only copy.
 - Memory-integrity stages operate on supplied `centroid_distance` values and
   heuristics; there is no vector-store (Qdrant) integration in this release.
 - A coordination alarm can suspend only the sessions the caller names (`session_a`,
