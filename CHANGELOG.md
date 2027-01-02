@@ -7,13 +7,15 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
 
 No dependency change. Minor, because a session `scope` nested more than 500 levels deep is now refused.
+The compose file of this version still starts the 2.1.0 image; its digest follows after the release.
 
 ### Changed
 
 - **New overview picture, briefing and slide deck.** They describe 2.1.0 (before: 2.0.9). The video is still the one for 2.0.9.
-- **A session `scope` may be nested at most 500 levels deep** (arrays or objects inside one another); a deeper one answers 422. Up to now a
-  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions and `GET /api/security/dashboard` while that
-  session was active. The list, the dashboard data and a rotation now show such a stored session with a note in place of its scope.
+- **A session `scope` may be nested at most 500 levels deep** (arrays or objects inside one another); a deeper one answers 422.
+  Scopes of 501 to about 900 levels worked until now and are refused from this version on. A scope nested about 990 levels deep was stored
+  and answered 500, and so did the list of sessions and `GET /api/security/dashboard` while that session was active. The list, the dashboard
+  data and a rotation now show a stored session with more than 500 levels with a note in place of its scope.
 
 ### Fixed
 
