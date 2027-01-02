@@ -65,7 +65,25 @@ for the full list of tunables.
 
 The simplest container install is Docker Compose: see
 [README → With Docker Compose](../README.md#with-docker-compose) and
-[`compose.yaml`](../compose.yaml). To run the image by hand instead, a
+[`compose.yaml`](../compose.yaml).
+
+The `compose.yaml` inside a release tag names the image of the release before it, because an image
+digest exists only after the release. Every release after 2.2.0 therefore attaches
+`bulletproof-runtime-security-docker-compose.yml`: the same file, set to exactly that release's
+image. To install one release, check out its tag and put that file in place of `compose.yaml`.
+Set `v` to the release, newer than 2.2.0. On macOS, write `shasum -a 256` for `sha256sum`:
+
+```bash
+v=X.Y.Z
+base=https://github.com/BulletproofSoftwareAI/bulletproof-runtime-security/releases/download/v$v
+curl -fsSLO "$base/bulletproof-runtime-security-docker-compose.yml"
+curl -fsSLO "$base/SHA256SUMS"
+sha256sum -c --ignore-missing SHA256SUMS &&
+  mv bulletproof-runtime-security-docker-compose.yml compose.yaml &&
+  docker compose up -d --wait
+```
+
+To run the image by hand instead, a
 [`Dockerfile`](../Dockerfile) is included (base `python:3.12-slim`, runs as a
 non-root `appuser`, healthcheck on `/health`).
 

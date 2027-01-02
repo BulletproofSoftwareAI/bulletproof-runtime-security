@@ -14,7 +14,7 @@
 services:
   runtime-security:
     # The published release image, pinned by digest (built from this repo's release tag).
-    image: ghcr.io/bulletproofsoftwareai/bulletproof-runtime-security:2.1.0@sha256:48dfdbc5d9afc951904de528ba1c65fe3878f9617dcf58f7a4d24d8b6c9f5fd5
+    image: ghcr.io/bulletproofsoftwareai/bulletproof-runtime-security:2.2.0@sha256:e7759ad45483f4ef9877e17aa9734cb1904eab15e361cb724f5c09e50e1b2994
     env_file: .env
     environment:
       SQLITE_PATH: /security/runtime_security.sqlite
