@@ -6,18 +6,78 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-No dependency change. **Nothing is deleted after an upgrade unless you switch retention on.** Under
-`GUARDIAN_AUTONOMY=fully_autonomous`, tool-call samples can now suspend a session (see Changed).
+## 2.3.0 — 2027-01-01 Browser sign-in, a retention period, and tool-abuse detection
+
+Minor release: a person with a browser can sign in to the dashboard, delivered events can be deleted after a period you choose, and a high
+rate of tool calls is recorded as a threat. Header and API access is unchanged. No dependency change.
+
+### Upgrade
+
+- **Before you upgrade, look for an old `FORENSIC_RETENTION_DAYS`.** The settings file of 1.0.0 set it to 90, and until now it had no
+  effect. From this version on it deletes: with the audit forwarder on, events older than that which the receiver has acknowledged go
+  soon after the first start, and do not come back. While the old version runs, in the folder of your `compose.yaml`:
+
+  ```bash
+  docker compose exec -T runtime-security env | grep -E '^(FORENSIC_RETENTION_DAYS|GUARDIAN_AUTONOMY)='
+  ```
+
+  If `FORENSIC_RETENTION_DAYS` is listed and you want to keep every event, remove the line from `.env` or set it to `0`. A value that is
+  not a whole number from 0 to 36500 stops the service at start. Without Docker, look in the `.env` the service starts with.
+- **By itself, at the first start:** the sign-in form and tool-abuse detection are on. Retention is off unless that variable is set, so
+  nothing is deleted. The database layout does not change.
+- **To do, for a Compose install:** run this in the folder of your `compose.yaml` (on macOS, write `shasum -a 256` for `sha256sum`). It
+  replaces `compose.yaml`, so carry over your own changes to that file. The data volume and `.env` stay.
+
+  ```bash
+  base=https://github.com/BulletproofSoftwareAI/bulletproof-runtime-security/releases/download/v2.3.0
+  curl -fsSLO "$base/bulletproof-runtime-security-docker-compose.yml"
+  curl -fsSLO "$base/SHA256SUMS"
+  sha256sum -c --ignore-missing SHA256SUMS &&
+    mv bulletproof-runtime-security-docker-compose.yml compose.yaml &&
+    docker compose up -d --wait
+  ```
+
+- **To do, for an install from source or a self-built image:** `git fetch --tags && git checkout v2.3.0`, then restart the service or build
+  the image again.
+- **The `compose.yaml` in the repository still starts 2.2.0.** The file attached to the release starts 2.3.0.
+- **Newly refused: a sample for the session of another agent.** `POST /api/security/behavioral/sample` answers 400 when `session_id` was not
+  issued to `agent_id`. Send the agent's own session or leave it out. This lists the agents and sessions of such samples in your history; it
+  sees only samples that raised an alarm, so an empty list `[]` is no proof:
+
+  ```bash
+  docker compose exec -T runtime-security python -c "import os, sqlite3; print(sqlite3.connect('file:' + os.environ['SQLITE_PATH'] + '?mode=ro', uri=True).execute(\"SELECT DISTINCT agent_id, session_id FROM forensic_events e WHERE event_type = 'behavioral.anomaly.detected' AND session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = e.session_id AND s.agent_id = e.agent_id)\").fetchall())"
+  ```
+
+- **Under `GUARDIAN_AUTONOMY=fully_autonomous`, tool-call samples can now suspend a session** as tool abuse: from 10 times the agent's usual
+  rate, and never below 20 calls a minute. `GET /api/security/behavioral/baselines` shows the usual rates (`mean`). If ordinary work of your
+  agents goes that high, set a higher `TOOL_ABUSE_MIN_RATE` in `.env`; a value of 0 or less stops the service at start. Under the other two
+  settings nothing is suspended.
+- **A rule that compares the whole `reason` of a session's state change** has to be adapted, see Changed.
+- **A request without a token that asks for HTML** still gets 401, now with the sign-in form as its body instead of JSON. To keep the JSON
+  answer and have no browser sign-in, set `BROWSER_SIGNIN=0` in `.env` before you start the new version.
+
+### To go back to 2.2.0
+
+Start the `compose.yaml` of the **2.3.0** tag, which names the 2.2.0 image (the file in the 2.2.0 tag starts 2.1.0). 2.2.0 reads the same
+database and ignores the new settings. Events that retention deleted do not come back, and a suspended session stays suspended.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/BulletproofSoftwareAI/bulletproof-runtime-security/v2.3.0/compose.yaml &&
+  docker compose up -d --wait
+```
+
+For an install from source: `git checkout v2.2.0`, then restart the service or build the image again.
 
 ### Added
 
+- **Sign-in page for the dashboard.** Opened in a browser, `/` now shows a form; enter `RUNTIME_SECURITY_ADMIN_TOKEN` and the page works,
+  with a sign-out button. A session lasts 12 hours at most and ends when the service restarts. Scripts, and a proxy that adds the header, get
+  the same answers as before. Rules and limits: docs/HOW-TO-USE.md, "Sign-in with a browser". `BROWSER_SIGNIN=0` switches it off.
 - **A retention period for stored events, off by default.** `FORENSIC_RETENTION_DAYS=<days>` deletes events older than that from
-  `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before, because a period
-  that applied by itself would delete an existing install's history at the first start. Only events the audit receiver has acknowledged are
-  deleted; pending and rejected ones never are, nor those with details over 16384 bytes, of which the receiver got only hash and size (these stay
-  until someone removes them by hand). So without the audit forwarder nothing is deleted. To switch it off, set `0` or remove the
-  variable and restart; deleted events do not come back. Each run that deleted something records a `forensic.retention.pruned` event. An invalid value
-  stops the service at startup.
+  `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before. Only events the audit
+  receiver has acknowledged are deleted; pending and rejected ones never are, nor those with details over 16384 bytes, of which the receiver
+  got only hash and size (these stay until someone removes them by hand). So without the audit forwarder no new event is ever deleted. To
+  switch it off, set `0` or remove the variable and restart. Each run that deleted something records a `forensic.retention.pruned` event.
 - **A coordination alarm can isolate the sessions the caller names.** `POST /api/security/coordination/css` takes optional `session_a` and
   `session_b`, `.../tue` an optional `session_id`. Under `fully_autonomous`, a score below `CSS_ISOLATION_THRESHOLD` suspends the sessions
   given, the same suspension as for any other critical threat. A session that was not issued to the named agent answers 400 and nothing is
@@ -29,33 +89,21 @@ No dependency change. **Nothing is deleted after an upgrade unless you switch re
   `TOOL_ABUSE` threat and escalated: `high` (throttle, a record only), from 10 times `critical`, which suspends the session under
   `fully_autonomous`. Most such samples already raised a behavioral anomaly; now there is a second guardian action beside it.
   Rates below `TOOL_ABUSE_MIN_RATE` (default 20 calls a minute) are never tool abuse. The behavioral anomaly check is unchanged and has no
-  such minimum: after a quiet baseline it can still suspend a session for a single call. A value of 0 or less stops the service at startup.
+  such minimum: after a quiet baseline it can still suspend a session for a single call.
 - **`POST /api/security/behavioral/sample` checks the session.** A `session_id` that was not issued to `agent_id` now answers 400 and nothing
-  is recorded; before, it was accepted. Send the agent's own session or leave it out.
+  is recorded; before, it was accepted.
 - **A session's state change names why the guardian acted**, for example `guardian:suspend: critical TOOL_ABUSE` instead of
-  `guardian:suspend`. Adapt a rule that compares the whole `reason` text.
+  `guardian:suspend`.
+- **`compose.yaml` starts the 2.2.0 image**; in the 2.2.0 tag it still starts 2.1.0, which has no depth limit for a session `scope` and
+  repeats a failed write to the audit mirror only for the oldest pending events. Coming from 2.1.0 or older: a `scope` nested more than 500
+  levels deep is refused.
+- **Each release attaches a compose file that starts exactly that release**, `bulletproof-runtime-security-docker-compose.yml`, pinned by
+  digest and listed in the checksum file. The `compose.yaml` inside a tag names the release before it. See docs/INSTALL.md.
 
 ### Removed
 
 - **`identity_lifecycle.verify_token`**, a library function no route called. The service never checked a token presented to it, and still
   does not; check agents with `POST /api/security/scope/check`.
-
-### Added
-
-- **Sign-in page for the dashboard.** Opened in a browser, `/` now shows a form; enter
-  `RUNTIME_SECURITY_ADMIN_TOKEN` and the page works, with a sign-out button. Rules and limits:
-  docs/HOW-TO-USE.md, "Sign-in with a browser". Upgrade: nothing to do. Scripts, and a proxy that adds
-  the header, get the same answers as before. A request without a token that asks for HTML still gets
-  401, now with the form as its body. `BROWSER_SIGNIN=0` keeps the earlier JSON answer.
-
-### Changed
-
-- **`compose.yaml` starts the 2.2.0 image**; in the 2.2.0 tag it still starts 2.1.0, which has no depth limit for a session `scope` and
-  repeats a failed write to the audit mirror only for the oldest pending events. An existing Compose install: take the new file and
-  run `docker compose up -d --wait`. A `scope` nested more than 500 levels deep is then refused. The data volume stays.
-- **Each release attaches a compose file that starts exactly that release**,
-  `bulletproof-runtime-security-docker-compose.yml`, pinned by digest and listed in the checksum file. The `compose.yaml` inside
-  a tag names the release before it. See docs/INSTALL.md. Nothing to do for an existing install.
 
 ## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
 

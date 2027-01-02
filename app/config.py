@@ -115,7 +115,7 @@ class Config:
     ]
 
     # Forensic (REQ-SEC-017): days after which an event the audit receiver has acknowledged
-    # is deleted. 0 (the default) keeps everything, so an upgrade deletes nothing. Events
+    # is deleted. 0 (the default) keeps everything, so an upgrade alone deletes nothing. Events
     # that were not delivered are never deleted (audit.prune_delivered).
     FORENSIC_RETENTION_DAYS = _retention_days()
 
