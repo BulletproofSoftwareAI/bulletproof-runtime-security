@@ -139,13 +139,15 @@ good, delete it from `forensic_events` too. See
 
 ### Retention
 
-`FORENSIC_RETENTION_DAYS` (whole days, 0 to 36500; anything else stops the service at
+`FORENSIC_DELETE_AFTER_DAYS` (whole days, 0 to 36500; anything else stops the service at
 startup) deletes old events from `forensic_events` and from the audit-bus mirror.
 
-- **The default is `0`: every event is kept.** An upgrade deletes nothing, unless the
-  variable is already set: the `.env.example` of 1.0.0 set it to 90, which had no effect
-  before 2.3.0. Check your `.env` before you upgrade. To switch retention off again, set
-  `0` or remove the variable and restart; what was deleted does not come back.
+- **The default is `0`: every event is kept.** An upgrade therefore never deletes an
+  existing history. To switch retention off again, set `0` or remove the variable and
+  restart; what was deleted does not come back.
+- **The old name `FORENSIC_RETENTION_DAYS` has no effect.** The `.env.example` of 1.0.0 set it
+  to 90, but no version ever deleted anything because of it. If it is still set, the
+  service prints a warning at startup and deletes nothing; remove the line.
 - **Only events the audit receiver has acknowledged (`delivered = 1`) are deleted**, by
   the time of the event. Pending events (`0`) and events the receiver rejected (`2`) are
   never deleted, however old.

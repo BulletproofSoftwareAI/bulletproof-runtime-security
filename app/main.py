@@ -215,7 +215,7 @@ PRUNE_INTERVAL_SEC = 3600.0
 
 async def _prune_if_due(next_prune: float) -> float:
     """Run retention when it is due; returns when it is due again (monotonic seconds)."""
-    if Config.FORENSIC_RETENTION_DAYS <= 0 or time.monotonic() < next_prune:
+    if Config.FORENSIC_DELETE_AFTER_DAYS <= 0 or time.monotonic() < next_prune:
         return next_prune
     more = False
     try:
@@ -267,8 +267,13 @@ async def _broadcast(payload: dict[str, Any]) -> None:
 async def lifespan(app: FastAPI):
     ensure_dirs()
     db.init()
-    if Config.FORENSIC_RETENTION_DAYS > 0 and not audit_forwarder.is_enabled():
-        print("[retention] FORENSIC_RETENTION_DAYS is set but the audit forwarder is off: "
+    # Shipped as FORENSIC_RETENTION_DAYS=90 in the 1.0.0 example file, where it did nothing. A leftover
+    # line must not start deleting events, so the old name only gets a warning.
+    if os.environ.get("FORENSIC_RETENTION_DAYS", "").strip():
+        print("[retention] WARNING: FORENSIC_RETENTION_DAYS has no effect and deletes nothing. "
+              "To delete old delivered events, set FORENSIC_DELETE_AFTER_DAYS; otherwise remove the line.")
+    if Config.FORENSIC_DELETE_AFTER_DAYS > 0 and not audit_forwarder.is_enabled():
+        print("[retention] FORENSIC_DELETE_AFTER_DAYS is set but the audit forwarder is off: "
               "undelivered events are never deleted, so new events are kept")
     expiry = asyncio.create_task(_expiry_worker())
     audit_retry = asyncio.create_task(_audit_retry_worker())

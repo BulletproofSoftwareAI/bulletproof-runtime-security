@@ -207,7 +207,7 @@ def _delete_mirrored(event_ids: list[str]) -> None:
 
 
 def prune_delivered() -> bool:
-    """Delete acknowledged events older than FORENSIC_RETENTION_DAYS, here and in the mirror.
+    """Delete acknowledged events older than FORENSIC_DELETE_AFTER_DAYS, here and in the mirror.
 
     Only ``delivered = 1``. Pending events (0) are still to be sent, and for rejected ones
     (2) this is the only copy, so neither is ever deleted, however old. Nor is an event the
@@ -218,7 +218,7 @@ def prune_delivered() -> bool:
     Each run that deleted something leaves a ``forensic.retention.pruned`` event. Returns
     True if the run stopped at its limit and more may be left.
     """
-    days = Config.FORENSIC_RETENTION_DAYS
+    days = Config.FORENSIC_DELETE_AFTER_DAYS
     if days <= 0:
         return False
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()

@@ -108,7 +108,7 @@ and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` an
   recorded in `guardian_actions` and emitted as a `guardian.action.taken` audit event for
   your own alerting to consume. `throttle` is a record for an upstream gateway to
   enforce; the service does not rate-limit agents.
-- **`FORENSIC_RETENTION_DAYS`** — `0` (the default) keeps every event. A number of days deletes
+- **`FORENSIC_DELETE_AFTER_DAYS`** — `0` (the default) keeps every event. A number of days deletes
   older events once the audit-ingest receiver has acknowledged them; events it has not received
   are never deleted, nor are large ones it received shortened, so this needs the forwarder. See
   [Administrator guide → Retention](docs/ADMINISTRATOR.md#retention).

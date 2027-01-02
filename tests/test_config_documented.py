@@ -97,7 +97,7 @@ def test_every_config_setting_is_used_outside_config():
 
 
 def test_retention_is_not_advertised_without_pruning():
-    claim = re.compile(r"configurable retention|retention period|RETENTION_DAYS", re.IGNORECASE)
+    claim = re.compile(r"configurable retention|retention period|RETENTION_DAYS|DELETE_AFTER_DAYS", re.IGNORECASE)
     claims = []
     for doc in [*DOCS, EXAMPLE_CONFIG]:
         for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
