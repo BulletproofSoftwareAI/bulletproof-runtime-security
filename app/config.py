@@ -40,6 +40,14 @@ def _finite_float(name: str, raw: str) -> float:
     return value
 
 
+def _positive_float(name: str, raw: str) -> float:
+    """A finite float above 0; refuse to start otherwise (0 would switch a minimum off)."""
+    value = _finite_float(name, raw)
+    if value <= 0:
+        raise ValueError(f"{name}={raw!r} is not valid; set a number greater than 0 or unset it.")
+    return value
+
+
 # 100 years. Also keeps the date arithmetic of the cutoff from overflowing.
 RETENTION_DAYS_MAX = 36500
 
@@ -101,7 +109,7 @@ class Config:
     # Threat detection (REQ-SEC-011/013)
     DATA_EXFIL_VOLUME_SIGMA = _finite_float("DATA_EXFIL_VOLUME_SIGMA", os.environ.get("DATA_EXFIL_VOLUME_SIGMA", "3.0"))
     # Calls a minute below which a rate is never tool abuse, whatever its ratio to the baseline.
-    TOOL_ABUSE_MIN_RATE = _finite_float("TOOL_ABUSE_MIN_RATE", os.environ.get("TOOL_ABUSE_MIN_RATE", "20"))
+    TOOL_ABUSE_MIN_RATE = _positive_float("TOOL_ABUSE_MIN_RATE", os.environ.get("TOOL_ABUSE_MIN_RATE", "20"))
     OUTBOUND_HOST_ALLOWLIST = [
         h.strip() for h in os.environ.get("OUTBOUND_HOST_ALLOWLIST", "").split(",") if h.strip()
     ]

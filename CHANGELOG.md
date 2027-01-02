@@ -28,7 +28,8 @@ No dependency change. **Nothing is deleted after an upgrade unless you switch re
 - **Tool-abuse detection is connected.** A `tool_calls_per_min` sample of at least 5 times the agent's usual rate is recorded as a
   `TOOL_ABUSE` threat and escalated: `high` (throttle, a record only), from 10 times `critical`, which suspends the session under
   `fully_autonomous`. Most such samples already raised a behavioral anomaly; now there is a second guardian action beside it.
-  Rates below `TOOL_ABUSE_MIN_RATE` (default 20 calls a minute) never count, so an almost idle agent is not suspended for a single call.
+  Rates below `TOOL_ABUSE_MIN_RATE` (default 20 calls a minute) are never tool abuse. The behavioral anomaly check is unchanged and has no
+  such minimum: after a quiet baseline it can still suspend a session for a single call. A value of 0 or less stops the service at startup.
 - **`POST /api/security/behavioral/sample` checks the session.** A `session_id` that was not issued to `agent_id` now answers 400 and nothing
   is recorded; before, it was accepted. Send the agent's own session or leave it out.
 - **A session's state change names why the guardian acted**, for example `guardian:suspend: critical TOOL_ABUSE` instead of

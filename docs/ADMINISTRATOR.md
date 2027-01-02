@@ -63,7 +63,9 @@ Tool abuse is found in `tool_calls_per_min` samples: a sample of at least 5 time
 agent's mean before that sample is `high`, from 10 times it is `critical`. It starts after
 `BASELINE_MIN_SESSIONS` samples; the two factors are fixed. A rate below
 `TOOL_ABUSE_MIN_RATE` is never tool abuse. Its default is 20 calls a minute, because one
-call every three seconds is still ordinary work, even for an agent that was idle before.
+call every three seconds is still ordinary work, even for an agent that was idle before. A
+value of 0 or less stops the service at startup. The minimum applies to tool abuse only: the
+z-score check has none, and can suspend a session for a single call after a quiet baseline.
 
 ## Detection thresholds
 
