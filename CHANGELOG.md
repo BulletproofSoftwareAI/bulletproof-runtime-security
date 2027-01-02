@@ -4,7 +4,9 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
+
+No dependency change. Minor, because a session `scope` nested more than 500 levels deep is now refused.
 
 ### Changed
 
