@@ -17,15 +17,15 @@ from pathlib import Path
 
 import pytest
 
-from app import audit, db, main
+from app import audit, audit_forwarder, db, main
 from app.config import Config
 
 ROOT = Path(__file__).resolve().parent.parent
 PENDING, ACKNOWLEDGED, REJECTED = 0, 1, 2
 
 
-def _event(days_old: float, delivered: int) -> str:
-    event_id = audit.emit("threat.detected", agent_id="a")
+def _event(days_old: float, delivered: int, payload: dict | None = None) -> str:
+    event_id = audit.emit("threat.detected", agent_id="a", payload=payload)
     when = (datetime.now(timezone.utc) - timedelta(days=days_old)).isoformat()
     with db.transaction() as conn:
         conn.execute(
@@ -76,6 +76,28 @@ def test_only_old_acknowledged_events_are_deleted(monkeypatch):
     assert _mirrored() == kept
     (note,) = _prune_events()
     assert note["payload"]["deleted"] == 1 and note["payload"]["retention_days"] == 30
+
+
+def test_an_event_the_receiver_got_shortened_is_kept(monkeypatch):
+    # The rows carry no mark, like those an earlier version delivered.
+    monkeypatch.setattr(Config, "FORENSIC_RETENTION_DAYS", 30)
+    monkeypatch.setattr(audit, "PRUNE_BATCH_ROWS", 2)
+    shortened = {_event(40, ACKNOWLEDGED, {"text": "x" * 20000}) for _ in range(5)}
+    _event(31, ACKNOWLEDGED, {"text": "x" * 15000})  # sent whole, and behind two kept batches
+    assert audit.prune_delivered() is False
+    assert _stored() == shortened and _mirrored() == shortened
+
+
+def test_shortened_means_what_the_forwarder_really_cuts():
+    limit = audit_forwarder.DETAIL_MAX_BYTES
+    seen = set()
+    for size in range(limit - 200, limit + 1):
+        row = {"event_id": "e", "event_type": "threat.detected", "timestamp": "t", "agent_id": None,
+               "session_id": None, "severity": "info", "payload_json": '{"text": "%s"}' % ("x" * size)}
+        cut = "sha256" in audit_forwarder.to_wire_event(row)["detail"]["payload"]
+        assert audit_forwarder.is_shortened(row) is cut
+        seen.add(cut)
+    assert seen == {True, False}
 
 
 def test_the_default_deletes_nothing():

@@ -61,7 +61,9 @@ Escalations map to actions by `(severity, threat_type)` — e.g. critical
 
 Tool abuse is found in `tool_calls_per_min` samples: a sample of at least 5 times the
 agent's mean before that sample is `high`, from 10 times it is `critical`. It starts after
-`BASELINE_MIN_SESSIONS` samples; the two factors are fixed.
+`BASELINE_MIN_SESSIONS` samples; the two factors are fixed. A rate below
+`TOOL_ABUSE_MIN_RATE` is never tool abuse. Its default is 20 calls a minute, because one
+call every three seconds is still ordinary work, even for an agent that was idle before.
 
 ## Detection thresholds
 
@@ -79,6 +81,7 @@ them at their default values):
 | TUE window size | `TUE_WINDOW_SIZE` | 50 |
 | TUE degraded threshold | `TUE_DEGRADED_THRESHOLD` | 0.35 |
 | TUE degraded windows | `TUE_DEGRADED_WINDOWS` | 3 |
+| Tool-abuse minimum rate (calls a minute) | `TOOL_ABUSE_MIN_RATE` | 20 |
 | Exfil volume sigma | `DATA_EXFIL_VOLUME_SIGMA` | 3.0 |
 | Dashboard refresh hint (sec) | `DASHBOARD_REFRESH_SEC` | 30 |
 
@@ -142,6 +145,12 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 - **Only events the audit receiver has acknowledged (`delivered = 1`) are deleted**, by
   the time of the event. Pending events (`0`) and events the receiver rejected (`2`) are
   never deleted, however old.
+- **Events that were sent shortened are never deleted either.** When the details of an
+  event exceed 16384 bytes, the receiver gets only their hash and size, so the full text
+  exists only here. This includes events delivered by earlier versions. They stay until
+  someone removes them by hand (see [Known limitations](#known-limitations)).
+- The age is measured with the host's clock: a clock that jumps forward can remove
+  acknowledged events early.
 - So retention needs the [audit forwarder](audit-forwarder.md). While it is off no event
   is delivered and new events are kept; the service prints a line about it at startup.
 - It runs in the forwarder's worker, soon after the start and then about once an hour
@@ -149,7 +158,8 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
   larger backlog continues in the worker's next cycle. Each run that deleted something
   records a `forensic.retention.pruned` event with the number and the cut-off time.
 - A SOC 2 report or a forensic replay for a time before the cut-off counts only what is
-  left. Create the reports you need first, or use the receiver's copy.
+  left. Create the reports you need first. The receiver was sent the deleted events in full, but
+  this service cannot report on or replay its copy.
 - SQLite reuses the space of deleted rows but does not make the file smaller. Run
   `VACUUM` with the service stopped for that.
 - Other tables (threats, guardian actions, scores, outbound observations, memory checks,
@@ -193,18 +203,33 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 
 ## Known limitations
 
-- **Events are kept for ever unless retention is on, and it deletes delivered events only.**
-  Without the audit forwarder, `forensic_events` and the mirror grow until an operator
-  deletes old rows: stop the service, export what you must keep, run
-  `DELETE FROM forensic_events WHERE timestamp < ?` against `SQLITE_PATH` and
-  `DELETE FROM audit_events WHERE timestamp < ?` against `AUDIT_DB_PATH`. See
-  [Retention](#retention). The other tables have no retention.
+- **Events are kept for ever unless retention is on, and it deletes only events that were
+  delivered in full.** See [Retention](#retention). The other tables have no retention.
+  To delete old events by hand, stop the service, export what you must keep and open
+  `SQLITE_PATH` with `sqlite3`. Timestamps are compared as text, so write the limit like the
+  stored ones, in UTC ISO format with a `T`:
+
+  ```sql
+  ATTACH '/security/audit_bus.sqlite' AS mirror;  -- your AUDIT_DB_PATH
+  DELETE FROM forensic_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
+    AND delivered = 1 AND length(payload_json) < 12000;
+  DELETE FROM mirror.audit_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
+    AND event_id NOT IN (SELECT event_id FROM main.forensic_events);
+  ```
+
+  With the forwarder, keep `delivered = 1`: without it, events that were not sent or were
+  rejected are lost. Keep the length condition too: without it, this deletes the only full
+  copy of events that were sent shortened (it also keeps some that were sent in full).
+  Without the forwarder nothing is delivered, so leave out both conditions; every deleted
+  event is then gone for good.
 - Memory-integrity stages operate on supplied `centroid_distance` values and
   heuristics; there is no vector-store (Qdrant) integration in this release.
 - A coordination alarm can suspend only the sessions the caller names (`session_a`,
-  `session_b`), and only under `fully_autonomous`.
+  `session_b`), and only under `fully_autonomous`. The service checks that each session
+  belongs to the named agent, not that it took part in what was scored.
 - Tool abuse is measured from the rates callers send. An agent whose callers send no
-  `tool_calls_per_min` samples, or whose usual rate is 0, is not covered by it.
+  `tool_calls_per_min` samples, or whose usual rate is 0, is not covered by it, and neither
+  is any rate below `TOOL_ABUSE_MIN_RATE`.
 - Tests ship in `tests/` (run `python -m pytest`; no external services needed). CI runs
   them on pushes to `main` and on pull requests against `main`, and fails on any failure.
 

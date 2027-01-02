@@ -133,7 +133,8 @@ class CssRequest(BaseModel):
     agent_a: str
     agent_b: str
     score: float
-    # The sessions the score is about; without them an alarm has nothing to isolate.
+    # Sessions of agent_a / agent_b an alarm may isolate. Only the ownership is checked, not
+    # that they took part in what was scored.
     session_a: str | None = None
     session_b: str | None = None
 
@@ -498,6 +499,7 @@ def _require_range(name: str, value: int, lo: int, hi: int) -> int:
 @app.post("/api/security/behavioral/sample")
 async def behavioral_sample(req: BehavioralSampleRequest):
     _require_finite("value", req.value)
+    _require_own_session("session_id", req.session_id, req.agent_id)
     # Read before the sample is stored: inside its own baseline a burst hides itself.
     usual_rate = (
         behavioral_monitor.settled_mean(req.agent_id, req.metric)

@@ -210,7 +210,8 @@ def prune_delivered() -> bool:
     """Delete acknowledged events older than FORENSIC_RETENTION_DAYS, here and in the mirror.
 
     Only ``delivered = 1``. Pending events (0) are still to be sent, and for rejected ones
-    (2) this is the only copy, so neither is ever deleted, however old. The mirror goes
+    (2) this is the only copy, so neither is ever deleted, however old. Nor is an event the
+    receiver got shortened: the full payload exists only here. The mirror goes
     first: if the second delete fails, the mirror repair puts the copies back and the next
     run deletes both. Call it from the worker that repairs the mirror, never beside it.
 
@@ -221,18 +222,17 @@ def prune_delivered() -> bool:
     if days <= 0:
         return False
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    deleted = 0
+    deleted = batches = 0
+    after = ("", "")  # goes past the events that are kept, so they never block the rest
     try:
-        for _ in range(PRUNE_BATCHES_PER_RUN):
+        while batches < PRUNE_BATCHES_PER_RUN:
             with closing(connect()) as conn:
-                ids = [
-                    r["event_id"]
-                    for r in conn.execute(
-                        "SELECT event_id FROM forensic_events WHERE delivered = 1 AND timestamp < ?"
-                        " ORDER BY timestamp ASC LIMIT ?",
-                        (cutoff, PRUNE_BATCH_ROWS),
-                    ).fetchall()
-                ]
+                rows = conn.execute(
+                    "SELECT * FROM forensic_events WHERE delivered = 1 AND timestamp < ?"
+                    " AND (timestamp, event_id) > (?, ?) ORDER BY timestamp, event_id LIMIT ?",
+                    (cutoff, *after, PRUNE_BATCH_ROWS),
+                ).fetchall()
+            ids = [r["event_id"] for r in rows if not audit_forwarder.is_shortened(r)]
             if ids:
                 _delete_mirrored(ids)
                 with transaction() as conn:
@@ -241,8 +241,10 @@ def prune_delivered() -> bool:
                         [(eid,) for eid in ids],
                     )
                 deleted += len(ids)
-            if len(ids) < PRUNE_BATCH_ROWS:
+                batches += 1
+            if len(rows) < PRUNE_BATCH_ROWS:
                 return False
+            after = (rows[-1]["timestamp"], rows[-1]["event_id"])
         return True
     finally:
         if deleted:

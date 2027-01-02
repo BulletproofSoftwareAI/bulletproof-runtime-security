@@ -100,6 +100,8 @@ class Config:
 
     # Threat detection (REQ-SEC-011/013)
     DATA_EXFIL_VOLUME_SIGMA = _finite_float("DATA_EXFIL_VOLUME_SIGMA", os.environ.get("DATA_EXFIL_VOLUME_SIGMA", "3.0"))
+    # Calls a minute below which a rate is never tool abuse, whatever its ratio to the baseline.
+    TOOL_ABUSE_MIN_RATE = _finite_float("TOOL_ABUSE_MIN_RATE", os.environ.get("TOOL_ABUSE_MIN_RATE", "20"))
     OUTBOUND_HOST_ALLOWLIST = [
         h.strip() for h in os.environ.get("OUTBOUND_HOST_ALLOWLIST", "").split(",") if h.strip()
     ]

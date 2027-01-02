@@ -14,19 +14,23 @@ No dependency change. **Nothing is deleted after an upgrade unless you switch re
 - **A retention period for stored events, off by default.** `FORENSIC_RETENTION_DAYS=<days>` deletes events older than that from
   `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before, because a period
   that applied by itself would delete an existing install's history at the first start. Only events the audit receiver has acknowledged are
-  deleted; pending and rejected ones never are, so without the audit forwarder nothing is deleted. To switch it off, set `0` or remove the
+  deleted; pending and rejected ones never are, nor those with details over 16384 bytes, of which the receiver got only hash and size (these stay
+  until someone removes them by hand). So without the audit forwarder nothing is deleted. To switch it off, set `0` or remove the
   variable and restart; deleted events do not come back. Each run that deleted something records a `forensic.retention.pruned` event. An invalid value
   stops the service at startup.
-- **A coordination alarm can isolate the sessions it concerns.** `POST /api/security/coordination/css` takes optional `session_a` and
+- **A coordination alarm can isolate the sessions the caller names.** `POST /api/security/coordination/css` takes optional `session_a` and
   `session_b`, `.../tue` an optional `session_id`. Under `fully_autonomous`, a score below `CSS_ISOLATION_THRESHOLD` suspends the sessions
   given, the same suspension as for any other critical threat. A session that was not issued to the named agent answers 400 and nothing is
-  recorded. Callers that send no session see no difference.
+  recorded; whether the session took part in what was scored is not checked. Callers that send no session see no difference.
 
 ### Changed
 
 - **Tool-abuse detection is connected.** A `tool_calls_per_min` sample of at least 5 times the agent's usual rate is recorded as a
   `TOOL_ABUSE` threat and escalated: `high` (throttle, a record only), from 10 times `critical`, which suspends the session under
   `fully_autonomous`. Most such samples already raised a behavioral anomaly; now there is a second guardian action beside it.
+  Rates below `TOOL_ABUSE_MIN_RATE` (default 20 calls a minute) never count, so an almost idle agent is not suspended for a single call.
+- **`POST /api/security/behavioral/sample` checks the session.** A `session_id` that was not issued to `agent_id` now answers 400 and nothing
+  is recorded; before, it was accepted. Send the agent's own session or leave it out.
 - **A session's state change names why the guardian acted**, for example `guardian:suspend: critical TOOL_ABUSE` instead of
   `guardian:suspend`. Adapt a rule that compares the whole `reason` text.
 

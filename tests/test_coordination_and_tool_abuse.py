@@ -3,6 +3,7 @@ tool-abuse detection. Both go through the HTTP routes, the way events really arr
 
 from __future__ import annotations
 
+import math
 import secrets
 from contextlib import closing
 
@@ -163,3 +164,35 @@ def test_other_metrics_are_not_tool_abuse(client):
     _warm_up(client, 10, metric="tokens_per_min")
     assert "tool_abuse" not in _sample(client, 1000.0, metric="tokens_per_min")
     assert _threats() == []
+
+
+def test_one_call_from_an_almost_idle_agent_is_no_tool_abuse(client):
+    a = _session("a")
+    for value in [0.0] * 9 + [1.0, 1.0]:
+        assert "tool_abuse" not in _sample(client, value, a)
+    assert _threats() == []
+    assert _state(a) == "AUTHORIZE"
+
+
+def test_a_tenfold_jump_at_a_normal_rate_suspends(client):
+    _warm_up(client, 10)
+    a = _session("a")
+    _sample(client, 100.0, a)
+    assert _state(a) == "SUSPEND"
+
+
+def test_a_tiny_baseline_gives_a_finite_ratio(client):
+    a = _session("a")
+    for value in [0.0] * 9 + [1e-310]:
+        _sample(client, value)
+    assert math.isfinite(_sample(client, 100.0, a)["tool_abuse"]["ratio"])
+    replay = client.get(f"/api/security/forensic/session/{a}", headers=H)
+    assert replay.status_code == 200 and "threat.tool_abuse.detected" in replay.text
+
+
+def test_a_sample_for_a_session_of_another_agent_is_refused(client):
+    stranger = _session("stranger")
+    for session_id in (stranger, "no-such-session", ""):
+        body = {"agent_id": "a", "metric": "tool_calls_per_min", "value": 1.0, "session_id": session_id}
+        assert client.post("/api/security/behavioral/sample", json=body, headers=H).status_code == 400
+    assert _rows("SELECT * FROM baselines") == []

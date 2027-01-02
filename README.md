@@ -110,7 +110,7 @@ and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` an
   enforce; the service does not rate-limit agents.
 - **`FORENSIC_RETENTION_DAYS`** — `0` (the default) keeps every event. A number of days deletes
   older events once the audit-ingest receiver has acknowledged them; events it has not received
-  are never deleted, so this needs the forwarder. See
+  are never deleted, nor are large ones it received shortened, so this needs the forwarder. See
   [Administrator guide → Retention](docs/ADMINISTRATOR.md#retention).
 - Detection thresholds (z-scores, sigmas, TTLs) are all tunable via env.
 - The bind address and port are uvicorn's `--host` / `--port` flags; the app reads no

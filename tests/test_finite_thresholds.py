@@ -41,6 +41,7 @@ FLOAT_SETTINGS = (
     "CSS_REVIEW_THRESHOLD",
     "TUE_DEGRADED_THRESHOLD",
     "DATA_EXFIL_VOLUME_SIGMA",
+    "TOOL_ABUSE_MIN_RATE",
 )
 NON_FINITE = ("nan", "NaN", "inf", "-inf", "Infinity", " nan ", "1e999")
 
