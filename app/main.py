@@ -38,6 +38,7 @@ from .components import (
 )
 from .config import Config, ensure_dirs
 from .log_redaction import install_log_redaction
+from .signin import BrowserSignin, signin_enabled
 
 
 # --- Pydantic models ---
@@ -133,12 +134,17 @@ class CssRequest(BaseModel):
     agent_a: str
     agent_b: str
     score: float
+    # Sessions of agent_a / agent_b an alarm may isolate. Only the ownership is checked, not
+    # that they took part in what was scored.
+    session_a: str | None = None
+    session_b: str | None = None
 
 
 class TueRequest(BaseModel):
     agent_id: str
     score: float
     window_size: JsonInt | None = None
+    session_id: str | None = None
 
 
 class InjectionCheckRequest(BaseModel):
@@ -204,8 +210,24 @@ def _next_delay(current: float, result: ForwardResult) -> float:
     return max(doubled, float(result.retry_after or 0.0))
 
 
+PRUNE_INTERVAL_SEC = 3600.0
+
+
+async def _prune_if_due(next_prune: float) -> float:
+    """Run retention when it is due; returns when it is due again (monotonic seconds)."""
+    if Config.FORENSIC_DELETE_AFTER_DAYS <= 0 or time.monotonic() < next_prune:
+        return next_prune
+    more = False
+    try:
+        more = await asyncio.to_thread(audit.prune_delivered)
+    except Exception as exc:  # noqa: BLE001 - a failed prune must not stop forwarding
+        print(f"[retention] {type(exc).__name__}: {exc}")
+    return time.monotonic() + (0.0 if more else PRUNE_INTERVAL_SEC)
+
+
 async def _audit_retry_worker() -> None:
     delay = float(Config.AUDIT_FORWARD_INTERVAL_SEC)
+    next_prune = 0.0
     while True:
         try:
             await asyncio.sleep(delay)
@@ -217,6 +239,11 @@ async def _audit_retry_worker() -> None:
         except Exception as exc:  # noqa: BLE001
             print(f"[audit-retry] {type(exc).__name__}: {exc}")
             delay = min(max(delay, 1.0) * 2, AUDIT_FORWARD_MAX_BACKOFF_SEC)
+        try:
+            # In this worker, after the mirror repair, so the two never run at once.
+            next_prune = await _prune_if_due(next_prune)
+        except asyncio.CancelledError:
+            return
 
 
 # --- WebSocket clients (REQ-SEC-015 ≤30s refresh) ---
@@ -240,6 +267,14 @@ async def _broadcast(payload: dict[str, Any]) -> None:
 async def lifespan(app: FastAPI):
     ensure_dirs()
     db.init()
+    # Shipped as FORENSIC_RETENTION_DAYS=90 in the 1.0.0 example file, where it did nothing. A leftover
+    # line must not start deleting events, so the old name only gets a warning.
+    if os.environ.get("FORENSIC_RETENTION_DAYS", "").strip():
+        print("[retention] WARNING: FORENSIC_RETENTION_DAYS has no effect and deletes nothing. "
+              "To delete old events the audit receiver has accepted, set FORENSIC_DELETE_AFTER_DAYS; otherwise remove the line.")
+    if Config.FORENSIC_DELETE_AFTER_DAYS > 0 and not audit_forwarder.is_enabled():
+        print("[retention] FORENSIC_DELETE_AFTER_DAYS is set but the audit forwarder is off: "
+              "nothing is deleted")
     expiry = asyncio.create_task(_expiry_worker())
     audit_retry = asyncio.create_task(_audit_retry_worker())
     yield
@@ -290,6 +325,9 @@ install_log_redaction()
 # Unset token => the service refuses everything (fail closed).
 SECURITY_ADMIN_TOKEN = os.environ.get("RUNTIME_SECURITY_ADMIN_TOKEN", "")
 _PUBLIC_PATHS = {"/health", "/healthz", "/readyz", "/metrics"}
+# A browser cannot send the header; app/signin.py gives it a form and a session cookie.
+SIGNIN = BrowserSignin("runtime-security", "Runtime Security", "RUNTIME_SECURITY_ADMIN_TOKEN",
+                       enabled=signin_enabled())
 
 
 def _admin_token_ok(presented: str) -> bool:
@@ -318,6 +356,8 @@ async def require_admin_token(request: Request, call_next):
     presented = (
         header[7:] if header.lower().startswith("bearer ") else ""
     ) or request.headers.get("x-security-token", "")
+    if not presented:
+        return await SIGNIN.answer(request, os.fsencode(SECURITY_ADMIN_TOKEN), call_next)
     if not _admin_token_ok(presented):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
     return await call_next(request)
@@ -470,6 +510,13 @@ def _require_range(name: str, value: int, lo: int, hi: int) -> int:
 @app.post("/api/security/behavioral/sample")
 async def behavioral_sample(req: BehavioralSampleRequest):
     _require_finite("value", req.value)
+    _require_own_session("session_id", req.session_id, req.agent_id)
+    # Read before the sample is stored: inside its own baseline a burst hides itself.
+    usual_rate = (
+        behavioral_monitor.settled_mean(req.agent_id, req.metric)
+        if req.metric == behavioral_monitor.TOOL_CALL_METRIC
+        else None
+    )
     try:
         # Also refuses |value| > MAX_SAMPLE_MAGNITUDE, whose variance would overflow.
         behavioral_monitor.record_sample(req.agent_id, req.metric, req.value)
@@ -480,6 +527,13 @@ async def behavioral_sample(req: BehavioralSampleRequest):
     )
     if eval_.get("anomaly"):
         guardian_agent.evaluate(req.agent_id, req.session_id, "BEHAVIORAL_ANOMALY", eval_["severity"])
+    if usual_rate is not None:
+        abuse = threat_detection.detect_tool_abuse(req.agent_id, req.session_id, req.value, usual_rate)
+        if abuse:
+            guardian_agent.evaluate(
+                req.agent_id, req.session_id, "TOOL_ABUSE", abuse["severity"], abuse["threat_id"]
+            )
+            eval_["tool_abuse"] = abuse
     return eval_
 
 
@@ -557,28 +611,40 @@ async def review_quarantined(write_id: str, req: ReviewRequest):
 
 # --- Coordination Scorer (REQ-SEC-008/009) ---
 
+def _require_own_session(name: str, session_id: str | None, agent_id: str) -> None:
+    """400 unless the session, if given, was issued to this agent.
+
+    The alarm can suspend the session, so a wrong id must not reach another agent's.
+    """
+    if session_id is not None and identity_lifecycle.session_agent(session_id) != agent_id:
+        raise HTTPException(400, f"{name} is not a session of the agent it is given for")
+
+
 @app.post("/api/security/coordination/css")
 async def coordination_css(req: CssRequest):
     _require_finite("score", req.score)
-    res = coordination_scorer.record_css(req.agent_a, req.agent_b, req.score)
+    _require_own_session("session_a", req.session_a, req.agent_a)
+    _require_own_session("session_b", req.session_b, req.agent_b)
+    res = coordination_scorer.record_css(req.agent_a, req.agent_b, req.score, req.session_a, req.session_b)
     if res.get("action") == "isolate":
-        guardian_agent.evaluate(req.agent_a, None, "COORDINATION_FAILURE", "critical")
-        guardian_agent.evaluate(req.agent_b, None, "COORDINATION_FAILURE", "critical")
+        guardian_agent.evaluate(req.agent_a, req.session_a, "COORDINATION_FAILURE", "critical")
+        guardian_agent.evaluate(req.agent_b, req.session_b, "COORDINATION_FAILURE", "critical")
     elif res.get("action") == "review":
-        guardian_agent.evaluate(req.agent_a, None, "COORDINATION_DEGRADED", "warning")
+        guardian_agent.evaluate(req.agent_a, req.session_a, "COORDINATION_DEGRADED", "warning")
     return res
 
 
 @app.post("/api/security/coordination/tue")
 async def coordination_tue(req: TueRequest):
     _require_finite("score", req.score)
+    _require_own_session("session_id", req.session_id, req.agent_id)
     try:
         # Refuses window_size outside 1..MAX_WINDOW_SIZE before anything is stored.
-        res = coordination_scorer.record_tue(req.agent_id, req.score, req.window_size)
+        res = coordination_scorer.record_tue(req.agent_id, req.score, req.window_size, req.session_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     if res.get("flagged"):
-        guardian_agent.evaluate(req.agent_id, None, "TUE_DEGRADED", "warning")
+        guardian_agent.evaluate(req.agent_id, req.session_id, "TUE_DEGRADED", "warning")
     return res
 
 
@@ -685,13 +751,20 @@ async def ws_endpoint(ws: WebSocket):
         or (authorization[7:] if authorization.lower().startswith("bearer ") else "")
         or _subprotocol_token(ws)
     )
-    if not _admin_token_ok(presented):
+    by_session = not presented and SIGNIN.socket_ok(ws, os.fsencode(SECURITY_ADMIN_TOKEN))
+    if not by_session and not _admin_token_ok(presented):
         await ws.close(code=1008, reason="Unauthorized")
         return
     # A client that offered ["bearer", token] must get "bearer" back, or the
     # browser drops the connection.
     await ws.accept(subprotocol=BEARER_SUBPROTOCOL if _subprotocol_token(ws) else None)
     _ws_clients.add(ws)
+    if by_session:
+        try:
+            await SIGNIN.hold(ws, os.fsencode(SECURITY_ADMIN_TOKEN))
+        finally:
+            _ws_clients.discard(ws)
+        return
     try:
         while True:
             await ws.receive_text()

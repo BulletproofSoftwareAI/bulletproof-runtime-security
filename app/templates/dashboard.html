@@ -30,9 +30,12 @@
         .section-title { color: var(--accent); font-size: 14px; text-transform: uppercase; margin: 24px 0 12px; }
         code { background: var(--surface-2); padding: 1px 4px; border-radius: 3px; font-size: 11px; }
         .auto-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font-size: 11px; }
+        .sign-out { float: right; margin: 0; }
+        .sign-out button { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
     </style>
 </head>
 <body>
+    {% if request.state.signed_in %}<form class="sign-out" method="post" action="/signout"><button type="submit">Sign out</button></form>{% endif %}
     <h1>Runtime Security &amp; Identity</h1>
     <div class="sub">PRD 11 — 6 components · behavioral monitoring · identity lifecycle · memory integrity · coordination · threat detection · guardian
         <span class="auto-tag" id="autonomy-tag">autonomy: ?</span>

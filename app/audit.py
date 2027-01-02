@@ -4,6 +4,7 @@ Writes events to the local forensic_events table and the local audit-bus mirror
 (/security/audit_bus.sqlite). forensic_events is the outbox: the retry worker forwards
 delivered=0 rows to the host audit-ingest receiver over HTTP (REQ-OBS-006, E-2).
 delivered: 0 = pending, 1 = acknowledged (inserted/duplicate), 2 = rejected (permanent).
+An acknowledged event that was sent in full also gets a row in forensic_acknowledged.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -31,6 +32,10 @@ MAX_QUARANTINE_PER_CYCLE = 10
 MIRROR_BATCHES_PER_CYCLE = 50
 _TOP = 2**63 - 1
 _MIRROR_PASS = {"below": _TOP}
+
+# Retention deletes in short transactions, at most this much in one run.
+PRUNE_BATCH_ROWS = 500
+PRUNE_BATCHES_PER_RUN = 20
 
 
 def _now_iso() -> str:
@@ -194,6 +199,61 @@ def _repair_mirror(limit: int) -> None:
             _MIRROR_PASS["below"] = rows[-1]["position"]
 
 
+def _delete_mirrored(event_ids: list[str]) -> None:
+    if not Config.AUDIT_DB_PATH.exists():
+        return
+    with closing(sqlite3.connect(str(Config.AUDIT_DB_PATH))) as gov_conn:
+        gov_conn.executemany("DELETE FROM audit_events WHERE event_id = ?", [(eid,) for eid in event_ids])
+        gov_conn.commit()
+
+
+def prune_delivered() -> bool:
+    """Delete acknowledged events older than FORENSIC_DELETE_AFTER_DAYS, here and in the mirror.
+
+    Only events in ``forensic_acknowledged``: the receiver has accepted them in full.
+    ``delivered = 1`` alone is no proof, because 1.0.0 set it without a receiver, so what
+    an earlier version delivered is kept, as are pending, rejected and shortened events.
+    With the forwarder off nothing is deleted. The mirror goes
+    first: if the second delete fails, the mirror repair puts the copies back and the next
+    run deletes both. Call it from the worker that repairs the mirror, never beside it.
+
+    Each run that deleted something leaves a ``forensic.retention.pruned`` event. Returns
+    True if the run stopped at its limit and more may be left.
+    """
+    days = Config.FORENSIC_DELETE_AFTER_DAYS
+    if days <= 0 or not audit_forwarder.is_enabled():
+        return False
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    deleted = 0
+    try:
+        for _ in range(PRUNE_BATCHES_PER_RUN):
+            with closing(connect()) as conn:
+                ids = [
+                    r["event_id"]
+                    for r in conn.execute(
+                        "SELECT event_id FROM forensic_events JOIN forensic_acknowledged USING (event_id)"
+                        " WHERE delivered = 1 AND timestamp < ? ORDER BY timestamp, event_id LIMIT ?",
+                        (cutoff, PRUNE_BATCH_ROWS),
+                    ).fetchall()
+                ]
+            if ids:
+                _delete_mirrored(ids)
+                with transaction() as conn:
+                    params = [(eid,) for eid in ids]
+                    conn.executemany("DELETE FROM forensic_events WHERE event_id = ?", params)
+                    conn.executemany("DELETE FROM forensic_acknowledged WHERE event_id = ?", params)
+                deleted += len(ids)
+            if len(ids) < PRUNE_BATCH_ROWS:
+                return False
+        return True
+    finally:
+        if deleted:
+            emit(
+                "forensic.retention.pruned",
+                payload={"deleted": deleted, "older_than": cutoff, "retention_days": days},
+            )
+
+
 def _record_error(error: str) -> None:
     audit_forwarder.STATUS.update({"last_error": error, "last_error_at": _now_iso()})
 
@@ -294,6 +354,7 @@ def retry_undelivered(batch_size: int | None = None) -> ForwardResult:
 
     events = _fit_body([audit_forwarder.to_wire_event(r) for r in rows])
     sent_ids = {ev["event_id"] for ev in events}
+    complete_ids = {ev["event_id"] for r, ev in zip(rows, events) if audit_forwarder.is_complete(r, ev)}
     results: list[tuple[int, dict[str, Any]]] = []
     poison: list[tuple[str, int]] = []
     seq = [0]
@@ -305,7 +366,7 @@ def retry_undelivered(batch_size: int | None = None) -> ForwardResult:
     except ForwardError as exc:
         failure = exc
 
-    acked, rejected, held = _apply_results(results, poison, sent_ids)
+    acked, rejected, held = _apply_results(results, poison, sent_ids, complete_ids)
     if held and failure is None:
         # No later acknowledged sibling (or over the cap): treat like a transient error.
         failure = ForwardError(f"http 400 invalid json ({len(held)} held, not quarantined)")
@@ -341,8 +402,12 @@ def _apply_results(
     results: list[tuple[int, dict[str, Any]]],
     poison: list[tuple[str, int]],
     sent_ids: set[str],
+    complete_ids: set[str],
 ) -> tuple[list[str], list[tuple[str, str]], list[str]]:
     """Mark acknowledged rows delivered=1 and rejected/poison rows delivered=2.
+
+    Acknowledged rows in ``complete_ids`` are recorded in forensic_acknowledged as well, in
+    the same transaction: only those may be deleted by retention.
 
     ``results`` holds ``(request seq, result)`` and ``poison`` holds
     ``(event_id, seq of its failing single-event request)`` from ``_post_isolating``.
@@ -392,6 +457,10 @@ def _apply_results(
         conn.executemany(
             "UPDATE forensic_events SET delivered = 1 WHERE event_id = ? AND delivered = 0",
             [(eid,) for eid in acked],
+        )
+        conn.executemany(
+            "INSERT OR IGNORE INTO forensic_acknowledged (event_id, acknowledged_at) VALUES (?, ?)",
+            [(eid, _now_iso()) for eid in acked if eid in complete_ids],
         )
         conn.executemany(
             "UPDATE forensic_events SET delivered = 2 WHERE event_id = ? AND delivered = 0",

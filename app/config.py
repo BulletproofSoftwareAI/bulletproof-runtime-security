@@ -40,6 +40,33 @@ def _finite_float(name: str, raw: str) -> float:
     return value
 
 
+def _positive_float(name: str, raw: str) -> float:
+    """A finite float above 0; refuse to start otherwise (0 would switch a minimum off)."""
+    value = _finite_float(name, raw)
+    if value <= 0:
+        raise ValueError(f"{name}={raw!r} is not valid; set a number greater than 0 or unset it.")
+    return value
+
+
+# 100 years. Also keeps the date arithmetic of the cutoff from overflowing.
+RETENTION_DAYS_MAX = 36500
+
+
+def _retention_days() -> int:
+    """Read FORENSIC_DELETE_AFTER_DAYS: whole days, 0 (also empty or unset) keeps every event.
+
+    Anything else stops the service at startup: a typo must neither delete events nor
+    silently leave them.
+    """
+    value = os.environ.get("FORENSIC_DELETE_AFTER_DAYS", "").strip() or "0"
+    if not (value.isascii() and value.isdigit() and len(value) <= 9 and int(value) <= RETENTION_DAYS_MAX):
+        raise ValueError(
+            f"FORENSIC_DELETE_AFTER_DAYS={value!r} is not valid; "
+            f"use a whole number of days from 0 (keep everything) to {RETENTION_DAYS_MAX}."
+        )
+    return int(value)
+
+
 class Config:
     # Storage
     SQLITE_PATH = Path(os.environ.get("SQLITE_PATH", "./data/runtime_security.sqlite"))
@@ -81,12 +108,16 @@ class Config:
 
     # Threat detection (REQ-SEC-011/013)
     DATA_EXFIL_VOLUME_SIGMA = _finite_float("DATA_EXFIL_VOLUME_SIGMA", os.environ.get("DATA_EXFIL_VOLUME_SIGMA", "3.0"))
+    # Calls a minute below which a rate is never tool abuse, whatever its ratio to the baseline.
+    TOOL_ABUSE_MIN_RATE = _positive_float("TOOL_ABUSE_MIN_RATE", os.environ.get("TOOL_ABUSE_MIN_RATE", "20"))
     OUTBOUND_HOST_ALLOWLIST = [
         h.strip() for h in os.environ.get("OUTBOUND_HOST_ALLOWLIST", "").split(",") if h.strip()
     ]
 
-    # Forensic (REQ-SEC-017): forensic_events rows are kept until an operator deletes
-    # them; there is no automatic retention/pruning (see docs/ADMINISTRATOR.md).
+    # Forensic (REQ-SEC-017): days after which an event the audit receiver has accepted in full
+    # is deleted. 0 (the default) keeps everything, so an upgrade alone deletes nothing. Events
+    # not delivered, or delivered before 2.3.0, are never deleted (audit.prune_delivered).
+    FORENSIC_DELETE_AFTER_DAYS = _retention_days()
 
     # Dashboard (REQ-SEC-015)
     # Reported as refresh_interval_sec by GET /api/security/dashboard; the bundled

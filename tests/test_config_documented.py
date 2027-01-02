@@ -27,10 +27,12 @@ EXAMPLE_CONFIG = ROOT / ".env.example"
 # Upper-case identifiers the docs mention that are code constants or event types,
 # not environment variables.
 NOT_ENV = {
+    "COORDINATION_FAILURE",
     "DATA_EXFILTRATION",
     "MEMORY_POISONING",
     "PRIVILEGE_ESCALATION",
     "PROMPT_INJECTION",
+    "TOOL_ABUSE",
     "MAX_QUARANTINE_PER_CYCLE",
     "MAX_RETRY_AFTER_SEC",
 }
@@ -95,7 +97,7 @@ def test_every_config_setting_is_used_outside_config():
 
 
 def test_retention_is_not_advertised_without_pruning():
-    claim = re.compile(r"configurable retention|retention period|RETENTION_DAYS", re.IGNORECASE)
+    claim = re.compile(r"configurable retention|retention period|RETENTION_DAYS|DELETE_AFTER_DAYS", re.IGNORECASE)
     claims = []
     for doc in [*DOCS, EXAMPLE_CONFIG]:
         for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):

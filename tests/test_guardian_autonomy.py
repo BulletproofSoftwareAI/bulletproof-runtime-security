@@ -161,7 +161,7 @@ def test_guardian_row_does_not_claim_operator_notified(session):
 
 
 def test_session_action_without_a_session_is_not_reported_executed():
-    # The coordination route escalates with session_id=None; nothing can be isolated.
+    # A coordination score without sessions escalates with session_id=None; nothing can be isolated.
     res = guardian_agent.evaluate("agent-x", None, "COORDINATION_FAILURE", "critical", autonomy="fully_autonomous")
     assert res["executed"] is False
     assert res["executed_action"] == "not_executed:suspend"

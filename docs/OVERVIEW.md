@@ -10,7 +10,8 @@ level.
 
 The service listens on port **8093** and exposes a JSON API under
 `/api/security/*`, an authenticated WebSocket (`/api/security/ws`; it sends no messages
-in this release), and an HTML dashboard at `/` that polls the JSON API every 30 s.
+in this release), and an HTML dashboard at `/` that polls the JSON API every 30 s
+(a browser signs in with the admin token).
 
 ## Components
 
@@ -23,8 +24,8 @@ SQLite persistence layer (`app/db.py`).
 | **Identity lifecycle** | `identity_lifecycle.py` | Issues time-scoped JWT session credentials (reusable until expiry or revocation). Sessions move `PROVISION → AUTHORIZE → SUSPEND → REVOKE`; `AUTHENTICATE` and `MONITOR` are accepted state names that no code path enters. Rotation issues a new credential and revokes the old one at once. Scope (tools, data class) is enforced by `POST /api/security/scope/check`. |
 | **Behavioral monitor** | `behavioral_monitor.py` | Builds per-agent baselines (mean/stddev/p95) via a running (Welford-style) update, then flags z-score anomalies once enough samples are collected. Also detects outbound volume spikes and new-host destinations. |
 | **Memory integrity** | `memory_integrity.py` | Runs a 4-stage write pipeline (semantic consistency → fact verification → provenance → anomaly score). Writes that fail are **quarantined or rejected**, not silently dropped; operators promote or reject quarantined writes. |
-| **Coordination scorer** | `coordination_scorer.py` | Records Component Synergy Score (CSS) for agent pairs and Tool Utilization Efficacy (TUE) per agent, and escalates to the guardian when thresholds are breached. These escalations carry no session, so they are recorded but nothing is isolated. |
-| **Threat detection** | `threat_detection.py` | Wired detectors: prompt injection (signature), memory poisoning, privilege escalation (scope); data exfiltration (volume + new host) is in the behavioral monitor. A tool-abuse (frequency) function exists but no route calls it. |
+| **Coordination scorer** | `coordination_scorer.py` | Records Component Synergy Score (CSS) for agent pairs and Tool Utilization Efficacy (TUE) per agent, and escalates to the guardian when thresholds are breached. A critical CSS alarm can suspend the sessions the caller names; without them it is only recorded. |
+| **Threat detection** | `threat_detection.py` | Wired detectors: prompt injection (signature), memory poisoning, privilege escalation (scope), tool abuse (`tool_calls_per_min` samples against the agent's baseline); data exfiltration (volume + new host) is in the behavioral monitor. |
 | **Guardian agent** | `guardian_agent.py` | Consumes signals from the other components and applies a decision matrix at the configured autonomy level. |
 | **Audit** | `audit.py` | Append-only forensic event log mirrored (at-least-once, with retry) into a governance audit-bus database. Supports session/agent forensic replay. |
 | **Compliance** | `compliance.py` | Generates SOC 2 Type II evidence reports from the recorded events. |

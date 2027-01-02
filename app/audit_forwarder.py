@@ -179,6 +179,17 @@ def to_wire_event(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def is_complete(row: Mapping[str, Any], event: Mapping[str, Any]) -> bool:
+    """Whether ``event``, made from ``row``, carries the stored payload unchanged.
+
+    False if the receiver gets only hash and size, or null for a number that is not finite.
+    """
+    try:
+        return bool(event["detail"]["payload"] == json.loads(row["payload_json"]))
+    except (TypeError, ValueError):
+        return False
+
+
 def encode_body(events: list[dict[str, Any]]) -> bytes:
     """E-2 body. ``allow_nan=False``: a non-finite float raises ValueError here
     instead of reaching the receiver as invalid JSON."""

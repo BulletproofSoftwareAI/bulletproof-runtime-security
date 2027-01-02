@@ -39,3 +39,10 @@ against researchers acting in good faith under this policy.
 - Vulnerabilities in third-party dependencies with an existing public CVE are
   tracked through the normal dependency-update workflow.
 - Findings that require physical access to the host are out of scope.
+
+## Known Limits
+
+- `POST /api/security/behavioral/outbound`, `/api/security/memory/check` and
+  `/api/security/threats/check` do not check that `session_id` belongs to the named
+  agent. A holder of the admin token can name another agent's session there, and under
+  `GUARDIAN_AUTONOMY=fully_autonomous` the result can suspend or revoke that session.

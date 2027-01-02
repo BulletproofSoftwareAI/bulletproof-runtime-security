@@ -21,7 +21,13 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def record_css(agent_a: str, agent_b: str, score: float) -> dict[str, Any]:
+def record_css(
+    agent_a: str,
+    agent_b: str,
+    score: float,
+    session_a: str | None = None,
+    session_b: str | None = None,
+) -> dict[str, Any]:
     """REQ-SEC-008: log CSS observation; trigger review/isolation per thresholds."""
     pair_key = "::".join(sorted([agent_a, agent_b]))
     with transaction() as conn:
@@ -35,7 +41,9 @@ def record_css(agent_a: str, agent_b: str, score: float) -> dict[str, Any]:
             "coordination.css.critical.breach",
             severity="critical",
             agent_id=agent_a,
-            payload={"agent_b": agent_b, "css": score, "threshold": Config.CSS_ISOLATION_THRESHOLD},
+            session_id=session_a,
+            payload={"agent_b": agent_b, "session_b": session_b, "css": score,
+                     "threshold": Config.CSS_ISOLATION_THRESHOLD},
         )
         severity_action = "isolate"
     elif score < Config.CSS_REVIEW_THRESHOLD:
@@ -43,13 +51,20 @@ def record_css(agent_a: str, agent_b: str, score: float) -> dict[str, Any]:
             "coordination.css.threshold.breach",
             severity="warning",
             agent_id=agent_a,
-            payload={"agent_b": agent_b, "css": score, "threshold": Config.CSS_REVIEW_THRESHOLD},
+            session_id=session_a,
+            payload={"agent_b": agent_b, "session_b": session_b, "css": score,
+                     "threshold": Config.CSS_REVIEW_THRESHOLD},
         )
         severity_action = "review"
     return {"agent_a": agent_a, "agent_b": agent_b, "css": score, "action": severity_action}
 
 
-def record_tue(agent_id: str, score: float, window_size: int | None = None) -> dict[str, Any]:
+def record_tue(
+    agent_id: str,
+    score: float,
+    window_size: int | None = None,
+    session_id: str | None = None,
+) -> dict[str, Any]:
     """REQ-SEC-009: rolling 50-call TUE windows; degraded if < 0.35 for 3+ consecutive windows.
 
     ``window_size`` (calls in the window) defaults to TUE_WINDOW_SIZE. Raises
@@ -87,6 +102,7 @@ def record_tue(agent_id: str, score: float, window_size: int | None = None) -> d
             "coordination.tue.degraded",
             severity="warning",
             agent_id=agent_id,
+            session_id=session_id,
             payload={
                 "tue": score,
                 "consecutive_windows": consecutive_below,

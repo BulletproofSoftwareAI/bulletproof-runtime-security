@@ -42,7 +42,8 @@ You choose one of three levels with `GUARDIAN_AUTONOMY`. A wrong value stops the
 
 Every route except `/health` needs the admin token from `RUNTIME_SECURITY_ADMIN_TOKEN`. Without one on the server, those
 routes answer 503. A missing or wrong token gets 401. Tokens in a query string are not accepted, because they
-would be written to logs. The dashboard at `/` needs the token too: put it behind a reverse proxy that adds it.
+would be written to logs. A person opens the dashboard at `/`, enters the
+token in a form and stays signed in for up to 12 hours. There are no personal accounts.
 
 ## Health
 
@@ -51,7 +52,8 @@ audit forward failed, or `down` with HTTP 503 when its store cannot be used. It 
 
 ## Audit trail
 
-Events are kept in SQLite until you delete them. Nothing is removed automatically. A SOC 2 report for a period lists
+Events are kept in SQLite. By default nothing is removed automatically. With `FORENSIC_DELETE_AFTER_DAYS` set, older events
+are deleted once the audit receiver has accepted them in full; undelivered or shortened events, and events delivered before 2.3.0, never are. A SOC 2 report for a period lists
 the controls CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3 and CC9.1 and counts the events. It does not say which event belongs
 to which control.
 

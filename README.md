@@ -16,11 +16,11 @@ agent that can act at an advisory, semi-autonomous, or fully-autonomous level.
 |-----------|------|
 | **Identity lifecycle** | Issues + revokes short-lived agent credentials (TTL 1-720 h, immediate revocation) |
 | **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts that are not on your list |
-| **Threat detection** | Records prompt-injection (signature), memory-poisoning and privilege-escalation threats |
+| **Threat detection** | Records prompt-injection (signature), memory-poisoning, privilege-escalation and tool-abuse (call rate) threats |
 | **Memory integrity** | Verifies memory writes; quarantines/rejects anomalous ones |
 | **Guardian agent** | Acts per configured autonomy: advisory, semi-autonomous, or fully-autonomous |
-| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones |
-| **Audit** | Append-only forensic audit trail (kept until you delete it; no automatic pruning) |
+| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones; a critical coordination score can suspend the sessions it names |
+| **Audit** | Append-only forensic audit trail (kept for ever by default; a retention period for delivered events can be switched on) |
 
 ## Run it
 
@@ -33,9 +33,9 @@ curl -s -H "Authorization: Bearer $RUNTIME_SECURITY_ADMIN_TOKEN" \
      http://127.0.0.1:8093/api/security/dashboard                     # everything else needs the token
 ```
 
-A dashboard is served at `/`. It needs the admin token like every route except `/health`,
-and a browser does not send it by itself: put the dashboard behind a reverse proxy that adds
-`X-Security-Token` ([How to use → Authentication](docs/HOW-TO-USE.md#authentication)).
+A dashboard is served at `/`. A browser gets a form: enter the admin token
+([How to use → Sign-in with a browser](docs/HOW-TO-USE.md#sign-in-with-a-browser)).
+`BROWSER_SIGNIN=0` switches that off.
 
 ### With Docker Compose
 
@@ -43,13 +43,13 @@ and a browser does not send it by itself: put the dashboard behind a reverse pro
 cp .env.example .env
 sed -i.bak -e "s/^RUNTIME_SECURITY_JWT_SECRET=.*/RUNTIME_SECURITY_JWT_SECRET=$(openssl rand -hex 32)/" \
            -e "s/^RUNTIME_SECURITY_ADMIN_TOKEN=.*/RUNTIME_SECURITY_ADMIN_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
-docker compose up -d --wait   # pulls the published 2.1.0 image (pinned by digest in compose.yaml)
+docker compose up -d --wait   # pulls the published 2.2.0 image (pinned by digest in compose.yaml)
 curl -s http://127.0.0.1:8093/health
 TOKEN=$(sed -n 's/^RUNTIME_SECURITY_ADMIN_TOKEN=//p' .env)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8093/api/security/dashboard
 ```
 
-[`compose.yaml`](compose.yaml) pulls the published 2.1.0 image (pinned by digest; non-root uid 10001),
+[`compose.yaml`](compose.yaml) pulls the published 2.2.0 image (pinned by digest; non-root uid 10001),
 reads `.env`, keeps both
 SQLite databases on the named volume `security-data` (mounted at `/security`; these paths win
 over `SQLITE_PATH` / `AUDIT_DB_PATH` in `.env`) and publishes `127.0.0.1:8093`
@@ -108,6 +108,11 @@ and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` an
   recorded in `guardian_actions` and emitted as a `guardian.action.taken` audit event for
   your own alerting to consume. `throttle` is a record for an upstream gateway to
   enforce; the service does not rate-limit agents.
+- **`FORENSIC_DELETE_AFTER_DAYS`** — `0` (the default) keeps every event. A number of days deletes
+  older events that the audit-ingest receiver has accepted in full, so this needs the forwarder.
+  Events it has not received, large ones it received shortened and events delivered before
+  2.3.0 are never deleted. See
+  [Administrator guide → Retention](docs/ADMINISTRATOR.md#retention).
 - Detection thresholds (z-scores, sigmas, TTLs) are all tunable via env.
 - The bind address and port are uvicorn's `--host` / `--port` flags; the app reads no
   host or port variable.
@@ -120,14 +125,12 @@ These were described in earlier docs but do not exist in this release:
   `centroid_distance`; nothing connects to a vector store.
 - No server push on the WebSocket: `/api/security/ws` authenticates and holds the
   connection but sends no messages. The dashboard refreshes by polling every 30 s.
-- No operator notification channel (see `GUARDIAN_AUTONOMY` above).
+- No operator notification channel: alert on `guardian.action.taken` events in your own
+  alerting or SIEM, for example through the [audit forwarder](docs/audit-forwarder.md).
 - No revocation grace window: revoke and rotate revoke the old credential at once.
-- No tool-abuse endpoint: `threat_detection.detect_tool_abuse` exists as a library
-  function, but no route calls it.
-- No agent-token verification route: `identity_lifecycle.verify_token` is a library
-  function; tokens are reusable until they expire or are revoked (there is no
-  one-time-use check). Agents are checked through `POST /api/security/scope/check` by
-  `session_id`.
+- No agent-token verification: the service issues and revokes agent tokens but does not
+  check one presented to it. Tokens are reusable until they expire or are revoked. Agents
+  are checked through `POST /api/security/scope/check` by `session_id`.
 - The audit bus mirror is a plain insert-or-ignore copy, not tamper-evident (no hash
   chain or signature). Use the HMAC-signed [audit forwarder](docs/audit-forwarder.md) to
   ship events to a store you protect.

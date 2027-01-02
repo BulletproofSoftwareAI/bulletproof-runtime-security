@@ -27,6 +27,9 @@ DEFAULT_METRICS = (
     "api_calls_per_min",
 )
 
+# The metric whose samples also go to threat_detection.detect_tool_abuse.
+TOOL_CALL_METRIC = "tool_calls_per_min"
+
 # Largest accepted |sample|. The running variance squares the distance from the
 # mean, so a single finite sample above about 1.3e154 overflowed the stored stddev
 # to inf: every later z-score became 0 (detection off for that agent and metric)
@@ -132,6 +135,18 @@ def record_sample(agent_id: str, metric: str, value: float) -> None:
                 metric,
             ),
         )
+
+
+def settled_mean(agent_id: str, metric: str) -> float | None:
+    """The baseline mean, or None before BASELINE_MIN_SESSIONS samples or if it is invalid."""
+    with closing(connect()) as conn:
+        row = conn.execute(
+            "SELECT mean, sample_count FROM baselines WHERE agent_id = ? AND metric = ?",
+            (agent_id, metric),
+        ).fetchone()
+    if row is None or row["sample_count"] < Config.BASELINE_MIN_SESSIONS or not _finite_stats(row["mean"]):
+        return None
+    return row["mean"]
 
 
 def evaluate_sample(

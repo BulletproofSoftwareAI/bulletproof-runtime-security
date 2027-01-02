@@ -131,6 +131,14 @@ CREATE INDEX IF NOT EXISTS idx_forensic_agent ON forensic_events(agent_id);
 CREATE INDEX IF NOT EXISTS idx_forensic_ts ON forensic_events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_forensic_type ON forensic_events(event_type);
 
+-- Events the audit receiver has accepted in full, the only ones retention may delete. Written
+-- since 2.3.0; forensic_events.delivered = 1 is no proof, 1.0.0 set it without a receiver. A
+-- table of its own, so that older versions can still use the database.
+CREATE TABLE IF NOT EXISTS forensic_acknowledged (
+    event_id TEXT PRIMARY KEY,
+    acknowledged_at TEXT NOT NULL
+);
+
 -- Outbound traffic baseline (REQ-SEC-013)
 CREATE TABLE IF NOT EXISTS outbound_observations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
