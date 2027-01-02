@@ -12,7 +12,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -31,6 +31,10 @@ MAX_QUARANTINE_PER_CYCLE = 10
 MIRROR_BATCHES_PER_CYCLE = 50
 _TOP = 2**63 - 1
 _MIRROR_PASS = {"below": _TOP}
+
+# Retention deletes in short transactions, at most this much in one run.
+PRUNE_BATCH_ROWS = 500
+PRUNE_BATCHES_PER_RUN = 20
 
 
 def _now_iso() -> str:
@@ -192,6 +196,62 @@ def _repair_mirror(limit: int) -> None:
                 _MIRROR_PASS["below"] = _TOP
                 return
             _MIRROR_PASS["below"] = rows[-1]["position"]
+
+
+def _delete_mirrored(event_ids: list[str]) -> None:
+    if not Config.AUDIT_DB_PATH.exists():
+        return
+    with closing(sqlite3.connect(str(Config.AUDIT_DB_PATH))) as gov_conn:
+        gov_conn.executemany("DELETE FROM audit_events WHERE event_id = ?", [(eid,) for eid in event_ids])
+        gov_conn.commit()
+
+
+def prune_delivered() -> bool:
+    """Delete acknowledged events older than FORENSIC_RETENTION_DAYS, here and in the mirror.
+
+    Only ``delivered = 1``. Pending events (0) are still to be sent, and for rejected ones
+    (2) this is the only copy, so neither is ever deleted, however old. Nor is an event the
+    receiver got shortened: the full payload exists only here. The mirror goes
+    first: if the second delete fails, the mirror repair puts the copies back and the next
+    run deletes both. Call it from the worker that repairs the mirror, never beside it.
+
+    Each run that deleted something leaves a ``forensic.retention.pruned`` event. Returns
+    True if the run stopped at its limit and more may be left.
+    """
+    days = Config.FORENSIC_RETENTION_DAYS
+    if days <= 0:
+        return False
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    deleted = batches = 0
+    after = ("", "")  # goes past the events that are kept, so they never block the rest
+    try:
+        while batches < PRUNE_BATCHES_PER_RUN:
+            with closing(connect()) as conn:
+                rows = conn.execute(
+                    "SELECT * FROM forensic_events WHERE delivered = 1 AND timestamp < ?"
+                    " AND (timestamp, event_id) > (?, ?) ORDER BY timestamp, event_id LIMIT ?",
+                    (cutoff, *after, PRUNE_BATCH_ROWS),
+                ).fetchall()
+            ids = [r["event_id"] for r in rows if not audit_forwarder.is_shortened(r)]
+            if ids:
+                _delete_mirrored(ids)
+                with transaction() as conn:
+                    conn.executemany(
+                        "DELETE FROM forensic_events WHERE event_id = ? AND delivered = 1",
+                        [(eid,) for eid in ids],
+                    )
+                deleted += len(ids)
+                batches += 1
+            if len(rows) < PRUNE_BATCH_ROWS:
+                return False
+            after = (rows[-1]["timestamp"], rows[-1]["event_id"])
+        return True
+    finally:
+        if deleted:
+            emit(
+                "forensic.retention.pruned",
+                payload={"deleted": deleted, "older_than": cutoff, "retention_days": days},
+            )
 
 
 def _record_error(error: str) -> None:

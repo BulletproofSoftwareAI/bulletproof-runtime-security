@@ -112,6 +112,17 @@ Numeric scores and samples (`value` here, `centroid_distance` under memory integ
 Default tracked metrics include `file_access_per_min`, `tool_calls_per_min`,
 `tokens_per_min`, `api_calls_per_min`.
 
+A `tool_calls_per_min` sample is also checked for **tool abuse**: once the baseline has
+`BASELINE_MIN_SESSIONS` samples, a rate of at least 5 times the agent's mean before this
+sample is a `high` threat and from 10 times a `critical` one. Rates below
+`TOOL_ABUSE_MIN_RATE` (20 calls a minute) never count. It is listed under
+`/api/security/threats` as `TOOL_ABUSE`, escalates to the guardian in addition to a z-score
+anomaly, and the answer carries `tool_abuse` with `threat_id`, `severity` and `ratio`. Send
+`session_id` so that the guardian can act on the session.
+
+For every metric, a `session_id` that is not a session of `agent_id` is a 400 and nothing
+is recorded.
+
 ## Memory integrity
 
 | Method | Path | Purpose |
@@ -124,8 +135,8 @@ Default tracked metrics include `file_access_per_min`, `tool_calls_per_min`,
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/security/coordination/css` | Record a Component Synergy Score for a pair. Body: `agent_a`, `agent_b`, `score`. Below `CSS_ISOLATION_THRESHOLD` → `action: isolate` and a critical guardian escalation for both agents; below `CSS_REVIEW_THRESHOLD` → review (warning). The escalation carries no session, so the guardian records its decision but isolates nothing. |
-| `POST` | `/api/security/coordination/tue` | Record a Tool Utilization Efficacy score. Body: `agent_id`, `score`, `window_size` (optional, 1-1000000 tool calls; omitted = `TUE_WINDOW_SIZE`; outside that range is a 400 and nothing is recorded). Flagged when below `TUE_DEGRADED_THRESHOLD` for `TUE_DEGRADED_WINDOWS` consecutive windows. |
+| `POST` | `/api/security/coordination/css` | Record a Component Synergy Score for a pair. Body: `agent_a`, `agent_b`, `score`, and optionally `session_a`, `session_b`. Below `CSS_ISOLATION_THRESHOLD` → `action: isolate` and a critical guardian escalation for both agents; below `CSS_REVIEW_THRESHOLD` → review (warning). Under `fully_autonomous` a critical escalation suspends the sessions given; without them the guardian records its decision but isolates nothing. A session that was not issued to its agent is a 400 and nothing is recorded; whether it took part in what was scored is not checked. |
+| `POST` | `/api/security/coordination/tue` | Record a Tool Utilization Efficacy score. Body: `agent_id`, `score`, `window_size` (optional, 1-1000000 tool calls; omitted = `TUE_WINDOW_SIZE`; outside that range is a 400 and nothing is recorded), `session_id` (optional; recorded with the alarm, which never suspends; not a session of the agent is a 400). Flagged when below `TUE_DEGRADED_THRESHOLD` for `TUE_DEGRADED_WINDOWS` consecutive windows. |
 | `GET` | `/api/security/scores/{agent_id}` | Recent CSS + TUE trends and baselines for an agent. |
 
 ## Threat detection

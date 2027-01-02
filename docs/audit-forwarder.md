@@ -177,6 +177,11 @@ On container restart:
 - `delivered=1` rows are not re-sent (idempotency key `event_id`)
 - `delivered=2` rows stay rejected
 
+By default all rows are kept. With `FORENSIC_RETENTION_DAYS` set, `delivered=1` rows older
+than that are deleted; `0` and `2` never are, and neither are events whose details exceeded
+16384 bytes, because the receiver got only the hash and size of those
+([Administrator guide → Retention](ADMINISTRATOR.md#retention)).
+
 ## Integration with Governance
 
 Once an event is successfully POSTed (2xx response), the governance plugin's receiver writes it to its own audit database (`audit.db` in the governance plugin's data directory, which its own configuration sets) through the single-writer `AuditBus`. The forwarder tracks delivery status locally but never reads back from the host.

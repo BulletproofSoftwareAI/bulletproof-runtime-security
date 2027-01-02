@@ -16,11 +16,11 @@ agent that can act at an advisory, semi-autonomous, or fully-autonomous level.
 |-----------|------|
 | **Identity lifecycle** | Issues + revokes short-lived agent credentials (TTL 1-720 h, immediate revocation) |
 | **Behavioral monitor** | Baselines agent behavior and flags anomalies (z-score); outbound volume spikes and new hosts that are not on your list |
-| **Threat detection** | Records prompt-injection (signature), memory-poisoning and privilege-escalation threats |
+| **Threat detection** | Records prompt-injection (signature), memory-poisoning, privilege-escalation and tool-abuse (call rate) threats |
 | **Memory integrity** | Verifies memory writes; quarantines/rejects anomalous ones |
 | **Guardian agent** | Acts per configured autonomy: advisory, semi-autonomous, or fully-autonomous |
-| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones |
-| **Audit** | Append-only forensic audit trail (kept until you delete it; no automatic pruning) |
+| **Coordination scorer** | Records coordination and tool-use scores that callers send, and flags low ones; a critical coordination score can suspend the sessions it names |
+| **Audit** | Append-only forensic audit trail (kept for ever by default; a retention period for delivered events can be switched on) |
 
 ## Run it
 
@@ -108,6 +108,10 @@ and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` an
   recorded in `guardian_actions` and emitted as a `guardian.action.taken` audit event for
   your own alerting to consume. `throttle` is a record for an upstream gateway to
   enforce; the service does not rate-limit agents.
+- **`FORENSIC_RETENTION_DAYS`** — `0` (the default) keeps every event. A number of days deletes
+  older events once the audit-ingest receiver has acknowledged them; events it has not received
+  are never deleted, nor are large ones it received shortened, so this needs the forwarder. See
+  [Administrator guide → Retention](docs/ADMINISTRATOR.md#retention).
 - Detection thresholds (z-scores, sigmas, TTLs) are all tunable via env.
 - The bind address and port are uvicorn's `--host` / `--port` flags; the app reads no
   host or port variable.
@@ -120,14 +124,12 @@ These were described in earlier docs but do not exist in this release:
   `centroid_distance`; nothing connects to a vector store.
 - No server push on the WebSocket: `/api/security/ws` authenticates and holds the
   connection but sends no messages. The dashboard refreshes by polling every 30 s.
-- No operator notification channel (see `GUARDIAN_AUTONOMY` above).
+- No operator notification channel: alert on `guardian.action.taken` events in your own
+  alerting or SIEM, for example through the [audit forwarder](docs/audit-forwarder.md).
 - No revocation grace window: revoke and rotate revoke the old credential at once.
-- No tool-abuse endpoint: `threat_detection.detect_tool_abuse` exists as a library
-  function, but no route calls it.
-- No agent-token verification route: `identity_lifecycle.verify_token` is a library
-  function; tokens are reusable until they expire or are revoked (there is no
-  one-time-use check). Agents are checked through `POST /api/security/scope/check` by
-  `session_id`.
+- No agent-token verification: the service issues and revokes agent tokens but does not
+  check one presented to it. Tokens are reusable until they expire or are revoked. Agents
+  are checked through `POST /api/security/scope/check` by `session_id`.
 - The audit bus mirror is a plain insert-or-ignore copy, not tamper-evident (no hash
   chain or signature). Use the HMAC-signed [audit forwarder](docs/audit-forwarder.md) to
   ship events to a store you protect.

@@ -11,7 +11,7 @@ env-driven (see `app/config.py` and [`.env.example`](../.env.example)).
 | `RUNTIME_SECURITY_ADMIN_TOKEN` | *(empty)* | **Required.** Admin token for the control API. Unset → every route except `/health` returns 503 (fail closed); wrong/missing → 401. See [How to use → Authentication](HOW-TO-USE.md#authentication). Generate with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `GOVERNANCE_AUDIT_INGEST_URL` | *(empty — off)* | Optional HTTP audit forwarder target, e.g. `http://127.0.0.1:8127/v1/audit/events`. Forwarding runs only when this **and** `GOVERNANCE_AUDIT_INGEST_HMAC_SECRET` are set. Details and the remaining `GOVERNANCE_AUDIT_INGEST_*` / `AUDIT_FORWARD_*` variables: [audit-forwarder.md](audit-forwarder.md). |
 | `RUNTIME_SECURITY_JWT_SECRET` | *(empty)* | **Required to issue credentials.** Signs session JWTs (HS256). If empty, `POST /api/security/sessions` returns 503. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"`. |
-| `RUNTIME_SECURITY_JWT_ISSUER` | `runtime-security` | `iss` claim; verified on decode. |
+| `RUNTIME_SECURITY_JWT_ISSUER` | `runtime-security` | `iss` claim of the issued tokens. |
 | `OUTBOUND_HOST_ALLOWLIST` | *(empty)* | Comma-separated hosts guarded agents may reach. **Set to your own hosts.** A new destination not on the list triggers a critical exfiltration event. |
 | `GUARDIAN_AUTONOMY` | `advisory` | `advisory` \| `semi_autonomous` \| `fully_autonomous`, exact lower case (see below). Any other value stops the service at startup. |
 
@@ -31,9 +31,16 @@ threat (decision matrix in `app/components/guardian_agent.py`):
   an operator.
 - **`fully_autonomous`** — matrix actions execute automatically: `suspend` and
   `isolate` move the session to `SUSPEND`, `block_session` revokes it. When there is no
-  session to act on (the coordination and TUE routes, or a request without
-  `session_id`) or the state change is refused (the session is already revoked), the
+  session to act on (a request without `session_id`, or a coordination score without
+  `session_a` / `session_b`) or the state change is refused (the session is already revoked), the
   action is recorded as `not_executed:<action>` with `executed: false`.
+
+The reason is recorded with the session: its state change in the forensic timeline says,
+for example, `guardian:suspend: critical COORDINATION_FAILURE`, and the `reason` column of
+`guardian_actions` holds the same cause. No API route lifts a suspension. A suspended
+session can be revoked and a new one provisioned, or reinstated on the host with
+`identity_lifecycle.transition_state(session_id, "AUTHENTICATE", reason="...")`. This is the
+same for every cause.
 
 Values are matched exactly, in lower case. An unknown value (`Advisory`, the value in
 upper case, `fully-autonomous`, `yes`, empty) stops the service at startup with
@@ -49,7 +56,16 @@ decision is written to `guardian_actions` (`operator_notified` is always 0;
 
 Escalations map to actions by `(severity, threat_type)` — e.g. critical
 `PROMPT_INJECTION` → `block_session`, critical `PRIVILEGE_ESCALATION`/
-`DATA_EXFILTRATION` → `suspend`, critical `MEMORY_POISONING` → `isolate`.
+`DATA_EXFILTRATION`/`COORDINATION_FAILURE`/`TOOL_ABUSE` → `suspend`, critical
+`MEMORY_POISONING` → `isolate`, high `TOOL_ABUSE` → `throttle`.
+
+Tool abuse is found in `tool_calls_per_min` samples: a sample of at least 5 times the
+agent's mean before that sample is `high`, from 10 times it is `critical`. It starts after
+`BASELINE_MIN_SESSIONS` samples; the two factors are fixed. A rate below
+`TOOL_ABUSE_MIN_RATE` is never tool abuse. Its default is 20 calls a minute, because one
+call every three seconds is still ordinary work, even for an agent that was idle before. A
+value of 0 or less stops the service at startup. The minimum applies to tool abuse only: the
+z-score check has none, and can suspend a session for a single call after a quiet baseline.
 
 ## Detection thresholds
 
@@ -67,6 +83,7 @@ them at their default values):
 | TUE window size | `TUE_WINDOW_SIZE` | 50 |
 | TUE degraded threshold | `TUE_DEGRADED_THRESHOLD` | 0.35 |
 | TUE degraded windows | `TUE_DEGRADED_WINDOWS` | 3 |
+| Tool-abuse minimum rate (calls a minute) | `TOOL_ABUSE_MIN_RATE` | 20 |
 | Exfil volume sigma | `DATA_EXFIL_VOLUME_SIGMA` | 3.0 |
 | Dashboard refresh hint (sec) | `DASHBOARD_REFRESH_SEC` | 30 |
 
@@ -119,6 +136,37 @@ good, delete it from `forensic_events` too. See
 [audit-forwarder.md](audit-forwarder.md). A second worker
 (`_expiry_worker`, every 60s) revokes expired sessions.
 
+### Retention
+
+`FORENSIC_RETENTION_DAYS` (whole days, 0 to 36500; anything else stops the service at
+startup) deletes old events from `forensic_events` and from the audit-bus mirror.
+
+- **The default is `0`: every event is kept.** An upgrade therefore never deletes an
+  existing history. To switch retention off again, set `0` or remove the variable and
+  restart; what was deleted does not come back.
+- **Only events the audit receiver has acknowledged (`delivered = 1`) are deleted**, by
+  the time of the event. Pending events (`0`) and events the receiver rejected (`2`) are
+  never deleted, however old.
+- **Events that were sent shortened are never deleted either.** When the details of an
+  event exceed 16384 bytes, the receiver gets only their hash and size, so the full text
+  exists only here. This includes events delivered by earlier versions. They stay until
+  someone removes them by hand (see [Known limitations](#known-limitations)).
+- The age is measured with the host's clock: a clock that jumps forward can remove
+  acknowledged events early.
+- So retention needs the [audit forwarder](audit-forwarder.md). While it is off no event
+  is delivered and new events are kept; the service prints a line about it at startup.
+- It runs in the forwarder's worker, soon after the start and then about once an hour
+  (later while the forwarder is backing off), at most 10000 events per run; a
+  larger backlog continues in the worker's next cycle. Each run that deleted something
+  records a `forensic.retention.pruned` event with the number and the cut-off time.
+- A SOC 2 report or a forensic replay for a time before the cut-off counts only what is
+  left. Create the reports you need first. The receiver was sent the deleted events in full, but
+  this service cannot report on or replay its copy.
+- SQLite reuses the space of deleted rows but does not make the file smaller. Run
+  `VACUUM` with the service stopped for that.
+- Other tables (threats, guardian actions, scores, outbound observations, memory checks,
+  sessions) are not covered and keep growing.
+
 ## Operational tasks
 
 - **Provision / rotate / revoke credentials** — `POST /api/security/sessions`,
@@ -137,8 +185,8 @@ good, delete it from `forensic_events` too. See
 ## Security posture
 
 - The service issues **short-lived** (1-720 h), revocable JWTs (token hash stored, not
-  the token). A token is reusable until it expires or is revoked: the `nonce` claim is
-  not checked and no route verifies agent tokens. Revoked/suspended sessions fail scope
+  the token). A token is reusable until it expires or is revoked; the service does not
+  check a token presented to it. Revoked/suspended sessions fail scope
   checks (`POST /api/security/scope/check`, by `session_id`).
 - Prompt-injection signatures are stored base64-encoded in
   `threat_detection.py` and decoded once at import — this is an intentional
@@ -157,17 +205,33 @@ good, delete it from `forensic_events` too. See
 
 ## Known limitations
 
-- **No automatic retention.** `forensic_events` (and the audit-bus mirror) grow until
-  an operator deletes old rows; nothing prunes them on a schedule. If you need a
-  retention window, run a periodic
-  `DELETE FROM forensic_events WHERE timestamp < ?` against `SQLITE_PATH` from your
-  own scheduler, after exporting what you must keep. If the audit forwarder is enabled,
-  add `AND delivered = 1` so events it has not sent yet are kept.
+- **Events are kept for ever unless retention is on, and it deletes only events that were
+  delivered in full.** See [Retention](#retention). The other tables have no retention.
+  To delete old events by hand, stop the service, export what you must keep and open
+  `SQLITE_PATH` with `sqlite3`. Timestamps are compared as text, so write the limit like the
+  stored ones, in UTC ISO format with a `T`:
+
+  ```sql
+  ATTACH '/security/audit_bus.sqlite' AS mirror;  -- your AUDIT_DB_PATH
+  DELETE FROM forensic_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
+    AND delivered = 1 AND length(payload_json) < 12000;
+  DELETE FROM mirror.audit_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
+    AND event_id NOT IN (SELECT event_id FROM main.forensic_events);
+  ```
+
+  With the forwarder, keep `delivered = 1`: without it, events that were not sent or were
+  rejected are lost. Keep the length condition too: without it, this deletes the only full
+  copy of events that were sent shortened (it also keeps some that were sent in full).
+  Without the forwarder nothing is delivered, so leave out both conditions; every deleted
+  event is then gone for good.
 - Memory-integrity stages operate on supplied `centroid_distance` values and
   heuristics; there is no vector-store (Qdrant) integration in this release.
-- The coordination routes escalate without a session, so a CSS below
-  `CSS_ISOLATION_THRESHOLD` only records a guardian decision for each agent (under
-  `fully_autonomous`: `not_executed:suspend`); nothing is isolated.
+- A coordination alarm can suspend only the sessions the caller names (`session_a`,
+  `session_b`), and only under `fully_autonomous`. The service checks that each session
+  belongs to the named agent, not that it took part in what was scored.
+- Tool abuse is measured from the rates callers send. An agent whose callers send no
+  `tool_calls_per_min` samples, or whose usual rate is 0, is not covered by it, and neither
+  is any rate below `TOOL_ABUSE_MIN_RATE`.
 - Tests ship in `tests/` (run `python -m pytest`; no external services needed). CI runs
   them on pushes to `main` and on pull requests against `main`, and fails on any failure.
 

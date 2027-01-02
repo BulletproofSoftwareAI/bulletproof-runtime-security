@@ -3,7 +3,7 @@
 5 detector classes:
   - prompt_injection (signature matching only; no semantic detector is wired)
   - memory_poisoning (read/write time)
-  - tool_abuse (frequency anomaly)
+  - tool_abuse (call rate against the agent's baseline; fed by tool_calls_per_min samples)
   - privilege_escalation (scope check delegate)
   - data_exfiltration (volume + new-host)
 
@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import base64
 import re
+import sys
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..audit import emit
+from ..config import Config
 from ..db import transaction
 
 
@@ -161,9 +163,11 @@ def detect_tool_abuse(
     tool_call_rate_per_min: float,
     baseline_rate: float,
 ) -> dict[str, Any] | None:
-    if baseline_rate <= 0:
+    # Next to an almost idle baseline a single call is a large multiple, hence the minimum.
+    if baseline_rate <= 0 or tool_call_rate_per_min < Config.TOOL_ABUSE_MIN_RATE:
         return None
-    ratio = tool_call_rate_per_min / baseline_rate
+    # A tiny baseline overflows the division to inf, which JSON responses cannot carry.
+    ratio = min(tool_call_rate_per_min / baseline_rate, sys.float_info.max)
     if ratio < 5.0:
         return None
     threat_id = str(uuid.uuid4())

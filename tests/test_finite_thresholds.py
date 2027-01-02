@@ -41,6 +41,7 @@ FLOAT_SETTINGS = (
     "CSS_REVIEW_THRESHOLD",
     "TUE_DEGRADED_THRESHOLD",
     "DATA_EXFIL_VOLUME_SIGMA",
+    "TOOL_ABUSE_MIN_RATE",
 )
 NON_FINITE = ("nan", "NaN", "inf", "-inf", "Infinity", " nan ", "1e999")
 
@@ -77,6 +78,18 @@ def test_finite_settings_still_load(value):
     proc = _load("CSS_ISOLATION_THRESHOLD", value)
     assert proc.returncode == 0, proc.stderr[-400:]
     assert float(proc.stdout) == float(value)
+
+
+@pytest.mark.parametrize("value", ["0", "-0.0", "-1", "1e-999"])
+def test_a_minimum_rate_of_zero_or_less_refuses_to_start(value):
+    proc = _load("TOOL_ABUSE_MIN_RATE", value)
+    assert proc.returncode != 0, f"TOOL_ABUSE_MIN_RATE={value!r} loaded as {proc.stdout!r}"
+    assert "TOOL_ABUSE_MIN_RATE" in proc.stderr and "greater than 0" in proc.stderr
+
+
+def test_a_positive_minimum_rate_loads():
+    proc = _load("TOOL_ABUSE_MIN_RATE", "0.5")
+    assert proc.returncode == 0 and float(proc.stdout) == 0.5, proc.stderr[-400:]
 
 
 def test_no_float_setting_bypasses_the_check():

@@ -133,12 +133,17 @@ class CssRequest(BaseModel):
     agent_a: str
     agent_b: str
     score: float
+    # Sessions of agent_a / agent_b an alarm may isolate. Only the ownership is checked, not
+    # that they took part in what was scored.
+    session_a: str | None = None
+    session_b: str | None = None
 
 
 class TueRequest(BaseModel):
     agent_id: str
     score: float
     window_size: JsonInt | None = None
+    session_id: str | None = None
 
 
 class InjectionCheckRequest(BaseModel):
@@ -204,8 +209,24 @@ def _next_delay(current: float, result: ForwardResult) -> float:
     return max(doubled, float(result.retry_after or 0.0))
 
 
+PRUNE_INTERVAL_SEC = 3600.0
+
+
+async def _prune_if_due(next_prune: float) -> float:
+    """Run retention when it is due; returns when it is due again (monotonic seconds)."""
+    if Config.FORENSIC_RETENTION_DAYS <= 0 or time.monotonic() < next_prune:
+        return next_prune
+    more = False
+    try:
+        more = await asyncio.to_thread(audit.prune_delivered)
+    except Exception as exc:  # noqa: BLE001 - a failed prune must not stop forwarding
+        print(f"[retention] {type(exc).__name__}: {exc}")
+    return time.monotonic() + (0.0 if more else PRUNE_INTERVAL_SEC)
+
+
 async def _audit_retry_worker() -> None:
     delay = float(Config.AUDIT_FORWARD_INTERVAL_SEC)
+    next_prune = 0.0
     while True:
         try:
             await asyncio.sleep(delay)
@@ -217,6 +238,11 @@ async def _audit_retry_worker() -> None:
         except Exception as exc:  # noqa: BLE001
             print(f"[audit-retry] {type(exc).__name__}: {exc}")
             delay = min(max(delay, 1.0) * 2, AUDIT_FORWARD_MAX_BACKOFF_SEC)
+        try:
+            # In this worker, after the mirror repair, so the two never run at once.
+            next_prune = await _prune_if_due(next_prune)
+        except asyncio.CancelledError:
+            return
 
 
 # --- WebSocket clients (REQ-SEC-015 ≤30s refresh) ---
@@ -240,6 +266,9 @@ async def _broadcast(payload: dict[str, Any]) -> None:
 async def lifespan(app: FastAPI):
     ensure_dirs()
     db.init()
+    if Config.FORENSIC_RETENTION_DAYS > 0 and not audit_forwarder.is_enabled():
+        print("[retention] FORENSIC_RETENTION_DAYS is set but the audit forwarder is off: "
+              "undelivered events are never deleted, so new events are kept")
     expiry = asyncio.create_task(_expiry_worker())
     audit_retry = asyncio.create_task(_audit_retry_worker())
     yield
@@ -470,6 +499,13 @@ def _require_range(name: str, value: int, lo: int, hi: int) -> int:
 @app.post("/api/security/behavioral/sample")
 async def behavioral_sample(req: BehavioralSampleRequest):
     _require_finite("value", req.value)
+    _require_own_session("session_id", req.session_id, req.agent_id)
+    # Read before the sample is stored: inside its own baseline a burst hides itself.
+    usual_rate = (
+        behavioral_monitor.settled_mean(req.agent_id, req.metric)
+        if req.metric == behavioral_monitor.TOOL_CALL_METRIC
+        else None
+    )
     try:
         # Also refuses |value| > MAX_SAMPLE_MAGNITUDE, whose variance would overflow.
         behavioral_monitor.record_sample(req.agent_id, req.metric, req.value)
@@ -480,6 +516,13 @@ async def behavioral_sample(req: BehavioralSampleRequest):
     )
     if eval_.get("anomaly"):
         guardian_agent.evaluate(req.agent_id, req.session_id, "BEHAVIORAL_ANOMALY", eval_["severity"])
+    if usual_rate is not None:
+        abuse = threat_detection.detect_tool_abuse(req.agent_id, req.session_id, req.value, usual_rate)
+        if abuse:
+            guardian_agent.evaluate(
+                req.agent_id, req.session_id, "TOOL_ABUSE", abuse["severity"], abuse["threat_id"]
+            )
+            eval_["tool_abuse"] = abuse
     return eval_
 
 
@@ -557,28 +600,40 @@ async def review_quarantined(write_id: str, req: ReviewRequest):
 
 # --- Coordination Scorer (REQ-SEC-008/009) ---
 
+def _require_own_session(name: str, session_id: str | None, agent_id: str) -> None:
+    """400 unless the session, if given, was issued to this agent.
+
+    The alarm can suspend the session, so a wrong id must not reach another agent's.
+    """
+    if session_id is not None and identity_lifecycle.session_agent(session_id) != agent_id:
+        raise HTTPException(400, f"{name} is not a session of the agent it is given for")
+
+
 @app.post("/api/security/coordination/css")
 async def coordination_css(req: CssRequest):
     _require_finite("score", req.score)
-    res = coordination_scorer.record_css(req.agent_a, req.agent_b, req.score)
+    _require_own_session("session_a", req.session_a, req.agent_a)
+    _require_own_session("session_b", req.session_b, req.agent_b)
+    res = coordination_scorer.record_css(req.agent_a, req.agent_b, req.score, req.session_a, req.session_b)
     if res.get("action") == "isolate":
-        guardian_agent.evaluate(req.agent_a, None, "COORDINATION_FAILURE", "critical")
-        guardian_agent.evaluate(req.agent_b, None, "COORDINATION_FAILURE", "critical")
+        guardian_agent.evaluate(req.agent_a, req.session_a, "COORDINATION_FAILURE", "critical")
+        guardian_agent.evaluate(req.agent_b, req.session_b, "COORDINATION_FAILURE", "critical")
     elif res.get("action") == "review":
-        guardian_agent.evaluate(req.agent_a, None, "COORDINATION_DEGRADED", "warning")
+        guardian_agent.evaluate(req.agent_a, req.session_a, "COORDINATION_DEGRADED", "warning")
     return res
 
 
 @app.post("/api/security/coordination/tue")
 async def coordination_tue(req: TueRequest):
     _require_finite("score", req.score)
+    _require_own_session("session_id", req.session_id, req.agent_id)
     try:
         # Refuses window_size outside 1..MAX_WINDOW_SIZE before anything is stored.
-        res = coordination_scorer.record_tue(req.agent_id, req.score, req.window_size)
+        res = coordination_scorer.record_tue(req.agent_id, req.score, req.window_size, req.session_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     if res.get("flagged"):
-        guardian_agent.evaluate(req.agent_id, None, "TUE_DEGRADED", "warning")
+        guardian_agent.evaluate(req.agent_id, req.session_id, "TUE_DEGRADED", "warning")
     return res
 
 
