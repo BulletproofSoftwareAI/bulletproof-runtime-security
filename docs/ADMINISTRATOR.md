@@ -109,7 +109,13 @@ also the outbox of the optional HTTP audit forwarder: when
 background worker (`_audit_retry_worker`, every `AUDIT_FORWARD_INTERVAL_SEC`,
 default 10 s, exponential backoff to 300 s on failure) forwards `delivered = 0`
 rows and marks them `1` (acknowledged) or `2` (rejected). With forwarding off
-(the default) rows stay `delivered = 0` and are only mirrored locally. See
+(the default) rows stay `delivered = 0` and are only mirrored locally. In both cases the
+same worker repairs the mirror: each run copies the newest events the mirror does not
+have and then the next 50 batches (`AUDIT_FORWARD_BATCH` each) of a pass over
+all of `forensic_events`, which starts again when it is through. So a failed mirror
+write, or an emptied or replaced mirror, is made good over the following runs; with
+forwarding off these are up to 300 s apart. To remove an event from the mirror for
+good, delete it from `forensic_events` too. See
 [audit-forwarder.md](audit-forwarder.md). A second worker
 (`_expiry_worker`, every 60s) revokes expired sessions.
 
@@ -157,24 +163,11 @@ rows and marks them `1` (acknowledged) or `2` (rejected). With forwarding off
   `DELETE FROM forensic_events WHERE timestamp < ?` against `SQLITE_PATH` from your
   own scheduler, after exporting what you must keep. If the audit forwarder is enabled,
   add `AND delivered = 1` so events it has not sent yet are kept.
-- The DOI-disclosure export function (`compliance.generate_doi_report`) is
-  present in `app/compliance.py` but is **not wired to an HTTP endpoint** and
-  queries tables (e.g. `agent_identities`, `behavioral_baselines`) that are not
-  part of the current `app/db.py` schema; it is a scaffold for a future
-  disclosure format and should not be relied on as-is. The SOC 2 export
-  (`generate_soc2_report`) is fully wired and operational.
 - Memory-integrity stages operate on supplied `centroid_distance` values and
   heuristics; there is no vector-store (Qdrant) integration in this release.
 - The coordination routes escalate without a session, so a CSS below
   `CSS_ISOLATION_THRESHOLD` only records a guardian decision for each agent (under
   `fully_autonomous`: `not_executed:suspend`); nothing is isolated.
-- With the forwarder off, the retry worker re-mirrors only the oldest
-  `AUDIT_FORWARD_BATCH` pending rows each cycle, so a failed audit-bus mirror write for a
-  newer event is not repaired. `forensic_events` (the primary store) still has the event.
-- A request body nested about 990 levels deep (arrays or objects inside one another)
-  answers 500: FastAPI's JSON encoder recurses once per level and raises
-  `RecursionError`. Bodies nested 800 levels deep are answered normally. Bound request
-  depth at a proxy if callers can send such bodies.
 - Tests ship in `tests/` (run `python -m pytest`; no external services needed). CI runs
   them on pushes to `main` and on pull requests against `main`, and fails on any failure.
 
