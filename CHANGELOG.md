@@ -4,6 +4,17 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **`compose.yaml` starts the 2.2.0 image**; in the 2.2.0 tag it still starts 2.1.0, which has no depth limit for a session `scope` and
+  repeats a failed write to the audit mirror only for the oldest pending events. An existing Compose install: take the new file and
+  run `docker compose up -d --wait`. A `scope` nested more than 500 levels deep is then refused. The data volume stays.
+- **Each release attaches a compose file that starts exactly that release**,
+  `bulletproof-runtime-security-docker-compose.yml`, pinned by digest and listed in the checksum file. The `compose.yaml` inside
+  a tag names the release before it. See docs/INSTALL.md. Nothing to do for an existing install.
+
 ## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
 
 No dependency change. Minor, because a session `scope` nested more than 500 levels deep is now refused.
