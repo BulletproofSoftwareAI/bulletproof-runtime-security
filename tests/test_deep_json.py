@@ -68,7 +68,7 @@ def test_an_ordinary_refused_input_is_still_repeated(client):
     assert r.status_code == 422 and r.json()["detail"][0]["input"] == [[1]]
 
 
-def test_a_deep_scope_stored_by_an_older_version_breaks_neither_the_list_nor_a_rotation(client):
+def test_a_deep_scope_stored_by_an_older_version_breaks_no_answer_that_shows_it(client):
     for name in ("old", "new"):
         assert client.post(SESSIONS, headers=H, content='{"agent_id": "%s", "scope": {"tools": ["*"]}}' % name).status_code == 200
     with db.transaction() as conn:
@@ -77,6 +77,9 @@ def test_a_deep_scope_stored_by_an_older_version_breaks_neither_the_list_nor_a_r
     assert r.status_code == 200, r.text[:200]
     scopes = {s["agent_id"]: s["scope"] for s in r.json()["sessions"]}
     assert scopes == {"old": "(nested too deep to show)", "new": {"tools": ["*"]}}
+    board = client.get("/api/security/dashboard", headers=H)
+    assert board.status_code == 200, board.text[:200]
+    assert {s["agent_id"]: s["scope"] for s in board.json()["sessions_sample"]} == scopes
     old = next(s["session_id"] for s in r.json()["sessions"] if s["agent_id"] == "old")
     r = client.post(f"{SESSIONS}/{old}/rotate", headers=H)
     assert r.status_code == 200 and r.json()["token"] and r.json()["scope"] == "(nested too deep to show)"

@@ -709,7 +709,7 @@ async def dashboard_data():
     actions = guardian_agent.history(None, 50)
     return {
         "active_sessions": len(sessions),
-        "sessions_sample": sessions[:25],
+        "sessions_sample": [_showable(s) for s in sessions[:25]],
         "recent_threats_24h": threats,
         "quarantine_count": memory_integrity.quarantine_count(),
         "quarantine_sample": quarantined,

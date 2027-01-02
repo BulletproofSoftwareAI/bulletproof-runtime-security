@@ -10,8 +10,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - **New overview picture, briefing and slide deck.** They describe 2.1.0 (before: 2.0.9). The video is still the one for 2.0.9.
 - **A session `scope` may be nested at most 500 levels deep** (arrays or objects inside one another); a deeper one answers 422. Up to now a
-  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions while that session was active. The list and
-  a rotation now show such a stored session with a note in place of its scope.
+  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions and `GET /api/security/dashboard` while that
+  session was active. The list, the dashboard data and a rotation now show such a stored session with a note in place of its scope.
 
 ### Fixed
 
