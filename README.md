@@ -33,9 +33,9 @@ curl -s -H "Authorization: Bearer $RUNTIME_SECURITY_ADMIN_TOKEN" \
      http://127.0.0.1:8093/api/security/dashboard                     # everything else needs the token
 ```
 
-A dashboard is served at `/`. It needs the admin token like every route except `/health`,
-and a browser does not send it by itself: put the dashboard behind a reverse proxy that adds
-`X-Security-Token` ([How to use → Authentication](docs/HOW-TO-USE.md#authentication)).
+A dashboard is served at `/`. A browser gets a form: enter the admin token
+([How to use → Sign-in with a browser](docs/HOW-TO-USE.md#sign-in-with-a-browser)).
+`BROWSER_SIGNIN=0` switches that off.
 
 ### With Docker Compose
 

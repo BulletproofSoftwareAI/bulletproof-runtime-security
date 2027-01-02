@@ -17,7 +17,7 @@ Every route except `/health` (and `/healthz`, `/readyz`, `/metrics` if added) an
 | Situation | Response |
 |-----------|----------|
 | `RUNTIME_SECURITY_ADMIN_TOKEN` unset on the server | **503** for every protected route (fail closed) |
-| Token missing or wrong | **401** `{"detail": "Unauthorized"}` |
+| Token missing or wrong | **401** `{"detail": "Unauthorized"}`; a browser without a token gets 401 with the sign-in form |
 | Token correct | the route's normal response |
 
 Send it as either header:
@@ -40,15 +40,14 @@ produces such tokens). A `?token=` query parameter is **not** accepted: query st
 written to access logs, so the token would leak there. As a second line of defence the
 service redacts credential-like query parameters (`token`, `access_token`, `api_key`,
 `key`, `secret`, `password`) from uvicorn's access and handshake logs. Without a valid
-token the socket closes with code 1008 (1011 if the server has no token configured). The HTML dashboard at `/` is protected too: a browser does
-not send the header by itself, so serve the dashboard through a reverse proxy that
-adds `X-Security-Token`, or call the JSON endpoints directly.
+token the socket closes with code 1008 (1011 if the server has no token configured). The HTML
+dashboard at `/` is protected too; a browser [signs in with a form](#sign-in-with-a-browser).
 
 FastAPI's documentation routes need the token as well: `/openapi.json`, `/docs`,
 `/docs/oauth2-redirect` and `/redoc` answer 401 without it (503 when the server has no
 token). The OpenAPI schema maps every control endpoint, so it is deliberately not public.
 Fetch it with the header (`curl -H "X-Security-Token: ..." .../openapi.json`) or open
-`/docs` through the same header-injecting proxy as the dashboard.
+`/docs` in a signed-in browser.
 
 All `curl` examples below omit the header for brevity; add it to every call.
 
@@ -63,12 +62,50 @@ session `scope`, at any depth, is a 422, and no session is created. In every 422
 non-finite input is written as text (`"nan"`, `"inf"`, `"-inf"`), so the body is strict
 JSON.
 
+### Sign-in with a browser
+
+Open `http://localhost:8093/` and the service shows a form. Enter the value of `RUNTIME_SECURITY_ADMIN_TOKEN`. The browser then
+holds a session cookie, and a **Sign out** button appears on the page. Scripts keep sending the
+token in a header; nothing changes for them.
+
+What holds for a session:
+
+- It opens what its token opens, for 12 hours at most. It ends at sign-out, when the token
+  changes and when the service restarts (sessions are kept in memory; run one worker process).
+  At most 200 sessions exist; the oldest goes first.
+- The cookie `bp_runtime_security_session` is `HttpOnly` and `SameSite=Lax`, and `Secure` when the page is served over
+  HTTPS. It holds a random value, not the token.
+- A `POST`, `PUT`, `PATCH` or `DELETE` with the cookie needs proof that a page of this service sent
+  it (`Sec-Fetch-Site: same-origin`, or an `Origin` equal to `Host`). Otherwise the answer is 403.
+- Five wrong tokens from one address within five minutes: the form answers 429 until the time is
+  up, also for the right token.
+- The WebSocket accepts the cookie only from the service's own page, and closes at most five seconds
+  after the session ends.
+
+`BROWSER_SIGNIN=0` switches the form and the cookie off. They are also off inside the
+bulletproofsoftware suite (it sets `BP_SERVICE`), which has its own sign-in.
+
+What this does not cover:
+
+- There is one shared token, so there are no personal accounts and no record of who signed in.
+- Over plain HTTP the token and the cookie can be read on the network. Use HTTPS for anything but
+  loopback. A proxy should pass `Host` on unchanged and set `X-Forwarded-Proto`.
+- Wrong tokens in a **header** are not limited. Use a long random token.
+- Behind a proxy, and usually in Docker, all people arrive from one address, so they share the limit
+  on wrong tokens.
+- A browser sends cookies to every port of a host name. Another service on the same host name
+  can receive this cookie.
+- The API pages `/docs` and `/redoc` load a script from a public CDN without an integrity check. Opened
+  while you are signed in, that script can do what the admin token can.
+
 ## Service
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/health` | Public health in the suite's [health/v1](https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/contracts/health-v1.md) shape: `contract`, `name`, `version`, `status` (`ok`/`degraded`/`down`) and `checks`: `store` (required; `down` and HTTP 503 after a background SQLite error, until the worker's next success), `api_token` (`off` while `RUNTIME_SECURITY_ADMIN_TOKEN` is unset, so every other route answers 503) and `audit_forwarder` (`off` unless configured, `degraded` after a failed forward). From in-memory state only. The older component list, autonomy level and `audit_forwarder` block are kept. |
 | `GET` | `/` | HTML dashboard (polls `/api/security/dashboard` every 30 s). |
+| `GET`, `POST` | `/signin` | Sign-in form for a browser. No token. |
+| `POST` | `/signout` | End the browser session. |
 | `GET` | `/api/security/dashboard` | Aggregated dashboard JSON (active sessions, recent threats, quarantine, guardian actions, autonomy, `refresh_interval_sec` from `DASHBOARD_REFRESH_SEC`, which the bundled page does not use). |
 | `WS` | `/api/security/ws` | Authenticated connection only: the server sends no messages in this release (no push). The dashboard reloads the page if it drops. |
 

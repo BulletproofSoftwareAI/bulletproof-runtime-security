@@ -4,6 +4,16 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **Sign-in page for the dashboard.** Opened in a browser, `/` now shows a form; enter
+  `RUNTIME_SECURITY_ADMIN_TOKEN` and the page works, with a sign-out button. Rules and limits:
+  docs/HOW-TO-USE.md, "Sign-in with a browser". Upgrade: nothing to do. Scripts, and a proxy that adds
+  the header, get the same answers as before. A request without a token that asks for HTML still gets
+  401, now with the form as its body. `BROWSER_SIGNIN=0` keeps the earlier JSON answer.
+
 ## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
 
 No dependency change. Minor, because a session `scope` nested more than 500 levels deep is now refused.

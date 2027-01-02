@@ -38,6 +38,7 @@ from .components import (
 )
 from .config import Config, ensure_dirs
 from .log_redaction import install_log_redaction
+from .signin import BrowserSignin, signin_enabled
 
 
 # --- Pydantic models ---
@@ -290,6 +291,9 @@ install_log_redaction()
 # Unset token => the service refuses everything (fail closed).
 SECURITY_ADMIN_TOKEN = os.environ.get("RUNTIME_SECURITY_ADMIN_TOKEN", "")
 _PUBLIC_PATHS = {"/health", "/healthz", "/readyz", "/metrics"}
+# A browser cannot send the header; app/signin.py gives it a form and a session cookie.
+SIGNIN = BrowserSignin("runtime-security", "Runtime Security", "RUNTIME_SECURITY_ADMIN_TOKEN",
+                       enabled=signin_enabled())
 
 
 def _admin_token_ok(presented: str) -> bool:
@@ -318,6 +322,8 @@ async def require_admin_token(request: Request, call_next):
     presented = (
         header[7:] if header.lower().startswith("bearer ") else ""
     ) or request.headers.get("x-security-token", "")
+    if not presented:
+        return await SIGNIN.answer(request, os.fsencode(SECURITY_ADMIN_TOKEN), call_next)
     if not _admin_token_ok(presented):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
     return await call_next(request)
@@ -685,13 +691,20 @@ async def ws_endpoint(ws: WebSocket):
         or (authorization[7:] if authorization.lower().startswith("bearer ") else "")
         or _subprotocol_token(ws)
     )
-    if not _admin_token_ok(presented):
+    by_session = not presented and SIGNIN.socket_ok(ws, os.fsencode(SECURITY_ADMIN_TOKEN))
+    if not by_session and not _admin_token_ok(presented):
         await ws.close(code=1008, reason="Unauthorized")
         return
     # A client that offered ["bearer", token] must get "bearer" back, or the
     # browser drops the connection.
     await ws.accept(subprotocol=BEARER_SUBPROTOCOL if _subprotocol_token(ws) else None)
     _ws_clients.add(ws)
+    if by_session:
+        try:
+            await SIGNIN.hold(ws, os.fsencode(SECURITY_ADMIN_TOKEN))
+        finally:
+            _ws_clients.discard(ws)
+        return
     try:
         while True:
             await ws.receive_text()

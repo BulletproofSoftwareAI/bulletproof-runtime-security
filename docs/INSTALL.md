@@ -30,9 +30,8 @@ only when other machines must reach the API, and then behind TLS and a firewall.
 > your `.env` actually take effect.
 
 The health probe is <http://localhost:8093/health> (public). The dashboard at
-<http://localhost:8093/> needs the admin token: opened directly in a browser it answers
-401, because a browser does not send the header. Serve it through a reverse proxy that
-adds `X-Security-Token` ([How to use → Authentication](HOW-TO-USE.md#authentication)).
+<http://localhost:8093/> shows a form: enter the admin token
+([How to use → Sign-in with a browser](HOW-TO-USE.md#sign-in-with-a-browser)).
 
 ### Minimum configuration
 
