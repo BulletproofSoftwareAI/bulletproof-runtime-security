@@ -3,7 +3,7 @@
 5 detector classes:
   - prompt_injection (signature matching only; no semantic detector is wired)
   - memory_poisoning (read/write time)
-  - tool_abuse (frequency anomaly)
+  - tool_abuse (call rate against the agent's baseline; fed by tool_calls_per_min samples)
   - privilege_escalation (scope check delegate)
   - data_exfiltration (volume + new-host)
 

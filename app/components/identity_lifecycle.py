@@ -246,23 +246,11 @@ def rotate(session_id: str, ttl_hours: int | None = None) -> dict[str, Any] | No
     return new_session
 
 
-def verify_token(token: str) -> dict[str, Any] | None:
-    if not Config.JWT_SECRET:
-        return None
-    try:
-        payload = jwt.decode(token, Config.JWT_SECRET, algorithms=["HS256"], issuer=Config.JWT_ISSUER)
-    except jwt.PyJWTError:
-        return None
+def session_agent(session_id: str) -> str | None:
+    """The agent a session was issued to, or None for an unknown session."""
     with closing(connect()) as conn:
-        row = conn.execute(
-            "SELECT * FROM sessions WHERE session_id = ? AND token_hash = ?",
-            (payload.get("sid"), _hash_token(token)),
-        ).fetchone()
-        if not row:
-            return None
-        if row["state"] in ("REVOKE", "SUSPEND"):
-            return None
-    return payload
+        row = conn.execute("SELECT agent_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    return row["agent_id"] if row else None
 
 
 def check_scope(session_id: str, required_tool: str, required_data_class: str = "internal") -> tuple[bool, str]:

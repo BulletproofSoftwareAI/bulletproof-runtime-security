@@ -40,6 +40,25 @@ def _finite_float(name: str, raw: str) -> float:
     return value
 
 
+# 100 years. Also keeps the date arithmetic of the cutoff from overflowing.
+RETENTION_DAYS_MAX = 36500
+
+
+def _retention_days() -> int:
+    """Read FORENSIC_RETENTION_DAYS: whole days, 0 (also empty or unset) keeps every event.
+
+    Anything else stops the service at startup: a typo must neither delete events nor
+    silently leave them.
+    """
+    value = os.environ.get("FORENSIC_RETENTION_DAYS", "").strip() or "0"
+    if not (value.isascii() and value.isdigit() and len(value) <= 9 and int(value) <= RETENTION_DAYS_MAX):
+        raise ValueError(
+            f"FORENSIC_RETENTION_DAYS={value!r} is not valid; "
+            f"use a whole number of days from 0 (keep everything) to {RETENTION_DAYS_MAX}."
+        )
+    return int(value)
+
+
 class Config:
     # Storage
     SQLITE_PATH = Path(os.environ.get("SQLITE_PATH", "./data/runtime_security.sqlite"))
@@ -85,8 +104,10 @@ class Config:
         h.strip() for h in os.environ.get("OUTBOUND_HOST_ALLOWLIST", "").split(",") if h.strip()
     ]
 
-    # Forensic (REQ-SEC-017): forensic_events rows are kept until an operator deletes
-    # them; there is no automatic retention/pruning (see docs/ADMINISTRATOR.md).
+    # Forensic (REQ-SEC-017): days after which an event the audit receiver has acknowledged
+    # is deleted. 0 (the default) keeps everything, so an upgrade deletes nothing. Events
+    # that were not delivered are never deleted (audit.prune_delivered).
+    FORENSIC_RETENTION_DAYS = _retention_days()
 
     # Dashboard (REQ-SEC-015)
     # Reported as refresh_interval_sec by GET /api/security/dashboard; the bundled

@@ -70,6 +70,7 @@ def evaluate(
         autonomy = "advisory"
     suggested = DECISION_MATRIX.get((severity, threat_type)) or DECISION_MATRIX.get((severity, "*")) or "observe"
 
+    cause = f"{severity} {threat_type}"
     executed = False
     started = time.perf_counter()
 
@@ -77,12 +78,12 @@ def evaluate(
         executed_action = "logged"
     elif autonomy == "semi_autonomous":
         if suggested in SEMI_AUTONOMOUS_ACTIONS:
-            executed = _execute_action(agent_id, session_id, suggested)
+            executed = _execute_action(agent_id, session_id, suggested, cause)
             executed_action = suggested if executed else f"not_executed:{suggested}"
         else:
             executed_action = f"recommend:{suggested}"
     elif autonomy == "fully_autonomous":
-        executed = _execute_action(agent_id, session_id, suggested)
+        executed = _execute_action(agent_id, session_id, suggested, cause)
         executed_action = suggested if executed else f"not_executed:{suggested}"
     else:  # unreachable: validated above; never grant fully_autonomous by default
         executed_action = "logged"
@@ -103,7 +104,7 @@ def evaluate(
                 session_id,
                 executed_action,
                 autonomy,
-                f"{severity} {threat_type}",
+                cause,
                 threat_id,
                 notify_latency_sec,
                 _now_iso(),
@@ -136,8 +137,9 @@ def evaluate(
     }
 
 
-def _execute_action(agent_id: str, session_id: str | None, action: str) -> bool:
-    """Carry out ``action``; True only if it took effect.
+def _execute_action(agent_id: str, session_id: str | None, action: str, cause: str) -> bool:
+    """Carry out ``action``; True only if it took effect. ``cause`` goes into the reason of
+    the session's state change, so the session's own timeline says why it was stopped.
 
     observe/warn/throttle are records only (throttle is for an upstream gateway to
     enforce). suspend/isolate/block_session need a session: without one, or when the
@@ -149,9 +151,9 @@ def _execute_action(agent_id: str, session_id: str | None, action: str) -> bool:
     if not session_id:
         return False
     if action in ("suspend", "isolate"):
-        return identity_lifecycle.transition_state(session_id, "SUSPEND", reason=f"guardian:{action}")
+        return identity_lifecycle.transition_state(session_id, "SUSPEND", reason=f"guardian:{action}: {cause}")
     if action == "block_session":
-        return identity_lifecycle.revoke(session_id, reason="guardian:block_session")
+        return identity_lifecycle.revoke(session_id, reason=f"guardian:block_session: {cause}")
     return False
 
 

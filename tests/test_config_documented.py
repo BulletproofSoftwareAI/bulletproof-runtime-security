@@ -27,10 +27,12 @@ EXAMPLE_CONFIG = ROOT / ".env.example"
 # Upper-case identifiers the docs mention that are code constants or event types,
 # not environment variables.
 NOT_ENV = {
+    "COORDINATION_FAILURE",
     "DATA_EXFILTRATION",
     "MEMORY_POISONING",
     "PRIVILEGE_ESCALATION",
     "PROMPT_INJECTION",
+    "TOOL_ABUSE",
     "MAX_QUARANTINE_PER_CYCLE",
     "MAX_RETRY_AFTER_SEC",
 }

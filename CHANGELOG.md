@@ -4,6 +4,37 @@ All notable changes to `bulletproof-runtime-security` are recorded here. The
 version source is `app/__init__.py` (`__version__`); `GET /health` reports it.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+No dependency change. **Nothing is deleted after an upgrade unless you switch retention on.** Under
+`GUARDIAN_AUTONOMY=fully_autonomous`, tool-call samples can now suspend a session (see Changed).
+
+### Added
+
+- **A retention period for stored events, off by default.** `FORENSIC_RETENTION_DAYS=<days>` deletes events older than that from
+  `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before, because a period
+  that applied by itself would delete an existing install's history at the first start. Only events the audit receiver has acknowledged are
+  deleted; pending and rejected ones never are, so without the audit forwarder nothing is deleted. To switch it off, set `0` or remove the
+  variable and restart; deleted events do not come back. Each run that deleted something records a `forensic.retention.pruned` event. An invalid value
+  stops the service at startup.
+- **A coordination alarm can isolate the sessions it concerns.** `POST /api/security/coordination/css` takes optional `session_a` and
+  `session_b`, `.../tue` an optional `session_id`. Under `fully_autonomous`, a score below `CSS_ISOLATION_THRESHOLD` suspends the sessions
+  given, the same suspension as for any other critical threat. A session that was not issued to the named agent answers 400 and nothing is
+  recorded. Callers that send no session see no difference.
+
+### Changed
+
+- **Tool-abuse detection is connected.** A `tool_calls_per_min` sample of at least 5 times the agent's usual rate is recorded as a
+  `TOOL_ABUSE` threat and escalated: `high` (throttle, a record only), from 10 times `critical`, which suspends the session under
+  `fully_autonomous`. Most such samples already raised a behavioral anomaly; now there is a second guardian action beside it.
+- **A session's state change names why the guardian acted**, for example `guardian:suspend: critical TOOL_ABUSE` instead of
+  `guardian:suspend`. Adapt a rule that compares the whole `reason` text.
+
+### Removed
+
+- **`identity_lifecycle.verify_token`**, a library function no route called. The service never checked a token presented to it, and still
+  does not; check agents with `POST /api/security/scope/check`.
+
 ## 2.2.0 — 2027-01-01 a depth limit for scopes, and a complete audit mirror
 
 No dependency change. Minor, because a session `scope` nested more than 500 levels deep is now refused.
