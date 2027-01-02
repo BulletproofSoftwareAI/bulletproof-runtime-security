@@ -26,9 +26,11 @@ from .db import connect, transaction
 # at most this many isolated events are quarantined (delivered=2) per retry cycle.
 MAX_QUARANTINE_PER_CYCLE = 10
 
-# With the forwarder off: the rowid up to which the retry worker has mirrored the pending
-# rows. In memory only, so each start of the service goes through all of them once.
-_MIRRORED = {"rowid": 0}
+# The mirror repair goes through forensic_events from the newest row to the oldest, at most
+# this many batches per retry cycle, and then starts again. ``below`` is where it goes on.
+MIRROR_BATCHES_PER_CYCLE = 50
+_TOP = 2**63 - 1
+_MIRROR_PASS = {"below": _TOP}
 
 
 def _now_iso() -> str:
@@ -161,30 +163,35 @@ def _mirror_local(rows: list[dict[str, Any]]) -> None:
         gov_conn.commit()
 
 
-def _mirror_pending(limit: int) -> None:
-    """Mirror every pending row added since the last call, ``limit`` rows per commit.
+def _repair_mirror(limit: int) -> None:
+    """Mirror the newest ``limit`` events, then the next part of the endless pass.
 
-    Goes on after the last row it mirrored. A failure is raised and leaves the position,
-    so the next call begins with the rows that failed.
+    Copying is insert-or-ignore, so events the mirror has cost a lookup and no write. The
+    pass takes every event, delivered or not, and never touches ``delivered``: a mirror
+    write that failed is repaired even if the event was forwarded meanwhile, and nothing
+    is sent twice. A failure is raised and leaves the position for the next cycle.
     """
     with closing(connect()) as conn:
-        newest = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM forensic_events").fetchone()[0]
-        if newest < _MIRRORED["rowid"]:  # rows were deleted, so SQLite gives their numbers out again
-            _MIRRORED["rowid"] = 0
-        while True:
-            rows = [
+
+        def batch(below: int) -> list[dict[str, Any]]:
+            return [
                 dict(r)
                 for r in conn.execute(
                     "SELECT rowid AS position, event_id, event_type, timestamp, agent_id, session_id,"
                     " severity, payload_json FROM forensic_events"
-                    " WHERE delivered = 0 AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
-                    (_MIRRORED["rowid"], newest, limit),
+                    " WHERE rowid < ? ORDER BY rowid DESC LIMIT ?",
+                    (below, limit),
                 ).fetchall()
             ]
-            if not rows:
-                return
+
+        _mirror_local(batch(_TOP))  # a recent failure does not wait for the pass to come round
+        for _ in range(MIRROR_BATCHES_PER_CYCLE):
+            rows = batch(_MIRROR_PASS["below"])
             _mirror_local(rows)
-            _MIRRORED["rowid"] = rows[-1]["position"]
+            if len(rows) < limit:
+                _MIRROR_PASS["below"] = _TOP
+                return
+            _MIRROR_PASS["below"] = rows[-1]["position"]
 
 
 def _record_error(error: str) -> None:
@@ -270,16 +277,15 @@ def retry_undelivered(batch_size: int | None = None) -> ForwardResult:
     disabled = audit_forwarder.disabled_reason()
     enabled = disabled is None
     audit_forwarder.STATUS.update({"enabled": enabled, "pending_last_batch": len(rows)})
-    if not rows:
-        return ForwardResult(attempted=0, delivered=0, rejected=0, failed=False, error=None)
-
     try:
         if enabled:
-            _mirror_local(rows)
-        else:  # nothing leaves the outbox, so the oldest batch is the same one every time
-            _mirror_pending(limit)
+            _mirror_local(rows)  # what is about to be forwarded
+        _repair_mirror(limit)
     except Exception as exc:  # noqa: BLE001 — the local mirror must not stop forwarding
         print(f"[audit-mirror] local mirror failed: {type(exc).__name__}")
+
+    if not rows:
+        return ForwardResult(attempted=0, delivered=0, rejected=0, failed=False, error=None)
 
     if disabled is not None:
         error = disabled

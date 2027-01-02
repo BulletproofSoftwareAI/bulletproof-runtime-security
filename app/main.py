@@ -395,9 +395,14 @@ async def create_session(req: ProvisionSessionRequest):
         raise HTTPException(503, str(exc))
 
 
+def _showable(session: dict[str, Any]) -> dict[str, Any]:
+    # An older version stored scopes of any depth; the JSON encoder fails on the deepest.
+    return {**session, "scope": "(nested too deep to show)"} if _too_deep(session["scope"]) else session
+
+
 @app.get("/api/security/sessions")
 async def list_sessions():
-    return {"sessions": identity_lifecycle.list_active_sessions()}
+    return {"sessions": [_showable(s) for s in identity_lifecycle.list_active_sessions()]}
 
 
 @app.post("/api/security/sessions/{session_id}/rotate")
@@ -410,7 +415,7 @@ async def rotate_session(
     result = identity_lifecycle.rotate(session_id, ttl_hours=ttl_hours)
     if not result:
         raise HTTPException(404, "session not found")
-    return result
+    return _showable(result)
 
 
 @app.post("/api/security/sessions/{session_id}/revoke")

@@ -109,9 +109,13 @@ also the outbox of the optional HTTP audit forwarder: when
 background worker (`_audit_retry_worker`, every `AUDIT_FORWARD_INTERVAL_SEC`,
 default 10 s, exponential backoff to 300 s on failure) forwards `delivered = 0`
 rows and marks them `1` (acknowledged) or `2` (rejected). With forwarding off
-(the default) rows stay `delivered = 0` and are only mirrored locally; the same worker
-then repeats a mirror write that failed, and after each start copies every pending row
-the mirror does not have. See
+(the default) rows stay `delivered = 0` and are only mirrored locally. In both cases the
+same worker repairs the mirror: each run copies the newest events the mirror does not
+have and then the next 50 batches (`AUDIT_FORWARD_BATCH` each) of a pass over
+all of `forensic_events`, which starts again when it is through. So a failed mirror
+write, or an emptied or replaced mirror, is made good over the following runs; with
+forwarding off these are up to 300 s apart. To remove an event from the mirror for
+good, delete it from `forensic_events` too. See
 [audit-forwarder.md](audit-forwarder.md). A second worker
 (`_expiry_worker`, every 60s) revokes expired sessions.
 

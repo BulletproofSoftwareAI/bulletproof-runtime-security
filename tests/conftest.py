@@ -68,7 +68,7 @@ def rs_env(tmp_path, monkeypatch):
         Config, "AUDIT_INGEST_URL", f"http://127.0.0.1:{_closed_port()}{INGEST_PATH}"
     )
     monkeypatch.setattr(Config, "AUDIT_FORWARD_TIMEOUT_SEC", 3.0)
-    monkeypatch.setitem(audit._MIRRORED, "rowid", 0)
+    monkeypatch.setattr(audit, "_MIRROR_PASS", {"below": audit._TOP})
     db.init()
     _reset_status()
     yield tmp_path

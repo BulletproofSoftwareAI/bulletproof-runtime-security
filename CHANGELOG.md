@@ -10,13 +10,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - **New overview picture, briefing and slide deck.** They describe 2.1.0 (before: 2.0.9). The video is still the one for 2.0.9.
 - **A session `scope` may be nested at most 500 levels deep** (arrays or objects inside one another); a deeper one answers 422. Up to now a
-  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions while that session was active.
+  scope nested about 990 levels deep was stored and answered 500, and so did the list of sessions while that session was active. The list and
+  a rotation now show such a stored session with a note in place of its scope.
 
 ### Fixed
 
 - **A refused body nested very deep answers 422, not 500.** The answer does not repeat an input nested more than 500 levels deep.
-- **With the audit forwarder off, a failed write to the audit-bus mirror is repeated for every event**, not only for the oldest
-  `AUDIT_FORWARD_BATCH` pending ones. After a start the retry worker goes through all pending events once.
+  A body so deep that the JSON parser itself refuses it (tens of thousands of levels) still answers 400.
+- **A failed write to the audit-bus mirror is repeated for every event**, not only for the oldest `AUDIT_FORWARD_BATCH` pending ones, and
+  also when the event was forwarded meanwhile. The retry worker goes through all stored events in limited steps, again and again, so a
+  mirror that was emptied or replaced is filled again too. An event deleted only from the mirror comes back; delete it from
+  `forensic_events` as well.
 
 ### Removed
 

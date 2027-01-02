@@ -66,3 +66,21 @@ def test_a_deep_scope_is_refused_and_not_stored(client, nest):
 def test_an_ordinary_refused_input_is_still_repeated(client):
     r = client.post(SESSIONS, headers=H, content='{"agent_id": [[1]]}')
     assert r.status_code == 422 and r.json()["detail"][0]["input"] == [[1]]
+
+
+def test_a_deep_scope_stored_by_an_older_version_breaks_neither_the_list_nor_a_rotation(client):
+    for name in ("old", "new"):
+        assert client.post(SESSIONS, headers=H, content='{"agent_id": "%s", "scope": {"tools": ["*"]}}' % name).status_code == 200
+    with db.transaction() as conn:
+        conn.execute("UPDATE sessions SET scope_json = ? WHERE agent_id = 'old'", ('{"x": %s}' % _arrays(985),))
+    r = client.get(SESSIONS, headers=H)
+    assert r.status_code == 200, r.text[:200]
+    scopes = {s["agent_id"]: s["scope"] for s in r.json()["sessions"]}
+    assert scopes == {"old": "(nested too deep to show)", "new": {"tools": ["*"]}}
+    old = next(s["session_id"] for s in r.json()["sessions"] if s["agent_id"] == "old")
+    r = client.post(f"{SESSIONS}/{old}/rotate", headers=H)
+    assert r.status_code == 200 and r.json()["token"] and r.json()["scope"] == "(nested too deep to show)"
+
+
+def test_a_body_the_parser_refuses_is_a_400(client):
+    assert client.post(SESSIONS, headers=H, content='{"scope": %s}' % _arrays(100_000)).status_code == 400
