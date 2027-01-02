@@ -14,7 +14,7 @@ rate of tool calls is recorded as a threat. Header and API access is unchanged. 
 ### Upgrade
 
 - **By itself, at the first start:** the sign-in form and tool-abuse detection are on. Retention is off, so nothing is deleted. The
-  database layout does not change.
+  database gets one new, empty table, `forensic_acknowledged`; the existing tables do not change.
 - **An old `FORENSIC_RETENTION_DAYS` line has no effect.** The settings file of 1.0.0 set it to 90, but no version ever deleted anything
   because of it, and this one does not either. If it is still set, the service prints a warning at start; remove the line.
 - **To do, for a Compose install:** run this in the folder of your `compose.yaml` (on macOS, write `shasum -a 256` for `sha256sum`). It
@@ -51,7 +51,8 @@ rate of tool calls is recorded as a threat. Header and API access is unchanged. 
 ### To go back to 2.2.0
 
 Start the `compose.yaml` of the **2.3.0** tag, which names the 2.2.0 image (the file in the 2.2.0 tag starts 2.1.0). 2.2.0 reads the same
-database and ignores the new settings. Events that retention deleted do not come back, and a suspended session stays suspended.
+database and ignores the new table and the new settings. Events it delivers get no entry in that table, so a later 2.3.0 never deletes
+them. Events that retention deleted do not come back, and a suspended session stays suspended.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/BulletproofSoftwareAI/bulletproof-runtime-security/v2.3.0/compose.yaml &&
@@ -66,15 +67,18 @@ For an install from source: `git checkout v2.2.0`, then restart the service or b
   with a sign-out button. A session lasts 12 hours at most and ends when the service restarts. Scripts, and a proxy that adds the header, get
   the same answers as before. Rules and limits: docs/HOW-TO-USE.md, "Sign-in with a browser". `BROWSER_SIGNIN=0` switches it off.
 - **A retention period for stored events, off by default.** `FORENSIC_DELETE_AFTER_DAYS=<days>` deletes events older than that from
-  `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before. Only events the audit
-  receiver has acknowledged are deleted; pending and rejected ones never are, nor those with details over 16384 bytes, of which the receiver
-  got only hash and size (these stay until someone removes them by hand). So without the audit forwarder no new event is ever deleted. To
-  switch it off, set `0` or remove the variable and restart. A value that is not a whole number from 0 to 36500 stops the service at start.
+  `forensic_events` and the audit-bus mirror, about once an hour. The default is `0`, which keeps everything as before. Only events
+  that the audit receiver has accepted in full from this version or a later one are deleted; the new table `forensic_acknowledged` records
+  them. Never deleted automatically: events delivered before 2.3.0 (1.0.0 marked events as delivered without sending them anywhere),
+  pending and rejected ones, and those the receiver did not get in full, such as details over 16384 bytes, of which it gets only hash and
+  size. While the audit forwarder is off nothing is deleted, and the service says so at start. To switch it off, set `0` or remove the
+  variable and restart. A value that is not a whole number from 0 to 36500 stops the service at start.
   Each run that deleted something records a `forensic.retention.pruned` event.
 - **A coordination alarm can isolate the sessions the caller names.** `POST /api/security/coordination/css` takes optional `session_a` and
   `session_b`, `.../tue` an optional `session_id`. Under `fully_autonomous`, a score below `CSS_ISOLATION_THRESHOLD` suspends the sessions
   given, the same suspension as for any other critical threat. A session that was not issued to the named agent answers 400 and nothing is
-  recorded; whether the session took part in what was scored is not checked. Callers that send no session see no difference.
+  recorded; whether the session took part in what was scored is not checked. For callers that send no session, nothing is suspended, as before.
+  The audit event of a CSS alarm now always carries `session_b`, which is `null` if none was sent.
 
 ### Changed
 

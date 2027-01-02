@@ -109,8 +109,9 @@ and the audit forwarder's `AUDIT_FORWARD_BATCH`, `AUDIT_FORWARD_INTERVAL_SEC` an
   your own alerting to consume. `throttle` is a record for an upstream gateway to
   enforce; the service does not rate-limit agents.
 - **`FORENSIC_DELETE_AFTER_DAYS`** — `0` (the default) keeps every event. A number of days deletes
-  older events once the audit-ingest receiver has acknowledged them; events it has not received
-  are never deleted, nor are large ones it received shortened, so this needs the forwarder. See
+  older events that the audit-ingest receiver has accepted in full, so this needs the forwarder.
+  Events it has not received, large ones it received shortened and events delivered before
+  2.3.0 are never deleted. See
   [Administrator guide → Retention](docs/ADMINISTRATOR.md#retention).
 - Detection thresholds (z-scores, sigmas, TTLs) are all tunable via env.
 - The bind address and port are uvicorn's `--host` / `--port` flags; the app reads no

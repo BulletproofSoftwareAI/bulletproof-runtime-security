@@ -148,17 +148,21 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 - **The old name `FORENSIC_RETENTION_DAYS` has no effect.** The `.env.example` of 1.0.0 set it
   to 90, but no version ever deleted anything because of it. If it is still set, the
   service prints a warning at startup and deletes nothing; remove the line.
-- **Only events the audit receiver has acknowledged (`delivered = 1`) are deleted**, by
-  the time of the event. Pending events (`0`) and events the receiver rejected (`2`) are
-  never deleted, however old.
+- **Only events the audit receiver has accepted in full, from 2.3.0 or later, are deleted**, by
+  the time of the event. The table `forensic_acknowledged` lists them. Pending events
+  (`delivered = 0`) and events the receiver rejected (`2`) are never deleted, however old.
+- **Events delivered before 2.3.0 are never deleted automatically.** `delivered = 1` does not prove
+  that a receiver has them: 1.0.0 set it without sending anything. This also applies to events
+  that 2.2.0 delivers after you went back to it. An event that was still pending at the upgrade
+  counts like a new one once 2.3.0 has delivered it.
 - **Events that were sent shortened are never deleted either.** When the details of an
   event exceed 16384 bytes, the receiver gets only their hash and size, so the full text
-  exists only here. This includes events delivered by earlier versions. They stay until
-  someone removes them by hand (see [Known limitations](#known-limitations)).
+  exists only here. The same goes for details with a number that is not finite, which is sent as
+  `null`. They stay until someone removes them by hand (see [Known limitations](#known-limitations)).
 - The age is measured with the host's clock: a clock that jumps forward can remove
   acknowledged events early.
-- So retention needs the [audit forwarder](audit-forwarder.md). While it is off no event
-  is delivered and new events are kept; the service prints a line about it at startup.
+- So retention needs the [audit forwarder](audit-forwarder.md). While it is off
+  nothing is deleted, not even events accepted earlier; the service says so at startup.
 - It runs in the forwarder's worker, soon after the start and then about once an hour
   (later while the forwarder is backing off), at most 10000 events per run; a
   larger backlog continues in the worker's next cycle. Each run that deleted something
@@ -209,8 +213,8 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
 
 ## Known limitations
 
-- **Events are kept for ever unless retention is on, and it deletes only events that were
-  delivered in full.** See [Retention](#retention). The other tables have no retention.
+- **Events are kept for ever unless retention is on, and it deletes only events that 2.3.0 or
+  later delivered in full.** See [Retention](#retention). The other tables have no retention.
   To delete old events by hand, stop the service, export what you must keep and open
   `SQLITE_PATH` with `sqlite3`. Timestamps are compared as text, so write the limit like the
   stored ones, in UTC ISO format with a `T`:
@@ -218,16 +222,18 @@ startup) deletes old events from `forensic_events` and from the audit-bus mirror
   ```sql
   ATTACH '/security/audit_bus.sqlite' AS mirror;  -- your AUDIT_DB_PATH
   DELETE FROM forensic_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
-    AND delivered = 1 AND length(payload_json) < 12000;
+    AND event_id IN (SELECT event_id FROM forensic_acknowledged);
   DELETE FROM mirror.audit_events WHERE timestamp < '2026-01-01T00:00:00+00:00'
     AND event_id NOT IN (SELECT event_id FROM main.forensic_events);
+  DELETE FROM forensic_acknowledged
+    WHERE event_id NOT IN (SELECT event_id FROM main.forensic_events);
   ```
 
-  With the forwarder, keep `delivered = 1`: without it, events that were not sent or were
-  rejected are lost. Keep the length condition too: without it, this deletes the only full
-  copy of events that were sent shortened (it also keeps some that were sent in full).
-  Without the forwarder nothing is delivered, so leave out both conditions; every deleted
-  event is then gone for good.
+  This deletes the same events as retention: those the receiver has accepted in full from 2.3.0
+  or later. Without the condition on `forensic_acknowledged` it deletes **every** event before the
+  limit, including all those from before 2.3.0, pending and rejected ones, and the only full copy of
+  those sent shortened. Leave it out only if you have exported them or can do without them; without
+  the forwarder there is no other way, because no event is ever listed there.
 - Memory-integrity stages operate on supplied `centroid_distance` values and
   heuristics; there is no vector-store (Qdrant) integration in this release.
 - A coordination alarm can suspend only the sessions the caller names (`session_a`,

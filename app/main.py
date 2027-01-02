@@ -271,10 +271,10 @@ async def lifespan(app: FastAPI):
     # line must not start deleting events, so the old name only gets a warning.
     if os.environ.get("FORENSIC_RETENTION_DAYS", "").strip():
         print("[retention] WARNING: FORENSIC_RETENTION_DAYS has no effect and deletes nothing. "
-              "To delete old delivered events, set FORENSIC_DELETE_AFTER_DAYS; otherwise remove the line.")
+              "To delete old events the audit receiver has accepted, set FORENSIC_DELETE_AFTER_DAYS; otherwise remove the line.")
     if Config.FORENSIC_DELETE_AFTER_DAYS > 0 and not audit_forwarder.is_enabled():
         print("[retention] FORENSIC_DELETE_AFTER_DAYS is set but the audit forwarder is off: "
-              "undelivered events are never deleted, so new events are kept")
+              "nothing is deleted")
     expiry = asyncio.create_task(_expiry_worker())
     audit_retry = asyncio.create_task(_audit_retry_worker())
     yield

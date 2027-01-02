@@ -53,7 +53,7 @@ audit forward failed, or `down` with HTTP 503 when its store cannot be used. It 
 ## Audit trail
 
 Events are kept in SQLite. By default nothing is removed automatically. With `FORENSIC_DELETE_AFTER_DAYS` set, older events
-are deleted once the audit receiver has acknowledged them in full; undelivered or shortened events never are. A SOC 2 report for a period lists
+are deleted once the audit receiver has accepted them in full; undelivered or shortened events, and events delivered before 2.3.0, never are. A SOC 2 report for a period lists
 the controls CC6.1, CC6.3, CC6.7, CC7.1, CC7.2, CC7.3 and CC9.1 and counts the events. It does not say which event belongs
 to which control.
 

@@ -177,9 +177,11 @@ On container restart:
 - `delivered=1` rows are not re-sent (idempotency key `event_id`)
 - `delivered=2` rows stay rejected
 
-By default all rows are kept. With `FORENSIC_DELETE_AFTER_DAYS` set, `delivered=1` rows older
-than that are deleted; `0` and `2` never are, and neither are events whose details exceeded
-16384 bytes, because the receiver got only the hash and size of those
+By default all rows are kept. With `FORENSIC_DELETE_AFTER_DAYS` set, rows older than that are
+deleted if they are also listed in the table `forensic_acknowledged`. Since 2.3.0 the forwarder
+adds an event there when the receiver has accepted it in full. `delivered=1` alone is not enough:
+1.0.0 set it without sending anything. Events whose details exceed 16384 bytes are not listed,
+because the receiver gets only their hash and size
 ([Administrator guide → Retention](ADMINISTRATOR.md#retention)).
 
 ## Integration with Governance

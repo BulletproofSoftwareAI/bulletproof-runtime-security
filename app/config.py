@@ -114,9 +114,9 @@ class Config:
         h.strip() for h in os.environ.get("OUTBOUND_HOST_ALLOWLIST", "").split(",") if h.strip()
     ]
 
-    # Forensic (REQ-SEC-017): days after which an event the audit receiver has acknowledged
+    # Forensic (REQ-SEC-017): days after which an event the audit receiver has accepted in full
     # is deleted. 0 (the default) keeps everything, so an upgrade alone deletes nothing. Events
-    # that were not delivered are never deleted (audit.prune_delivered).
+    # not delivered, or delivered before 2.3.0, are never deleted (audit.prune_delivered).
     FORENSIC_DELETE_AFTER_DAYS = _retention_days()
 
     # Dashboard (REQ-SEC-015)

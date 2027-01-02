@@ -179,15 +179,15 @@ def to_wire_event(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def is_shortened(row: Mapping[str, Any]) -> bool:
-    """Whether the receiver gets only hash and size of this row's payload.
+def is_complete(row: Mapping[str, Any], event: Mapping[str, Any]) -> bool:
+    """Whether ``event``, made from ``row``, carries the stored payload unchanged.
 
-    Derived from the row, not from a mark set when sending, so it also holds for rows
-    delivered by earlier versions. Lowering DETAIL_MAX_BYTES is safe; after raising it,
-    rows shortened under the old limit would no longer be recognised.
+    False if the receiver gets only hash and size, or null for a number that is not finite.
     """
-    payload = to_wire_event(row)["detail"]["payload"]
-    return isinstance(payload, dict) and payload.get("_truncated") is True
+    try:
+        return bool(event["detail"]["payload"] == json.loads(row["payload_json"]))
+    except (TypeError, ValueError):
+        return False
 
 
 def encode_body(events: list[dict[str, Any]]) -> bytes:
